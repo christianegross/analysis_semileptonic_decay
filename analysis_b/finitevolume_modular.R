@@ -1,0 +1,295 @@
+library("hadron")
+
+library("optparse")
+
+## Finite-volume study as in arXiv:2504.06063, Sec. VIII.A (Figs. 11, 12, eqs. (92), (96)):
+## the HLT results on B48, B64 and B96 (same lattice spacing a_B) are interpolated linearly and
+## quadratically in L [fm] to the reference volume L*; the linear result is the central value and the
+## spread linear vs quadratic is added to its error (interpolation systematic). The finite-volume
+## systematic Delta_L is, as in eq. (96), the comparison of the L* result with the largest volume B96
+## (size via the max-pull formula of eq. (92)); it is stored for C, D, E (addFV_modular.R) and added to
+## the B result in the _FV bootstrap file. Run before the continuum limit, sigma limit and integral.
+
+if (TRUE) {
+  # set option list
+  option_list <- list(
+    make_option(c("-t", "--momentum"), type = "character", default = "th2",
+                help = "momentum [default %default]"),
+    make_option(c("-m", "--mode"), type = "character", default = "DG",
+                help = "mode: DG, DM, DM2 [default %default]"),
+    make_option(c("-k", "--kernel"), type = "character", default = "sigmoid",
+                help = "kernel: sigmoid or erf [default %default]"),
+    make_option(c("-f", "--folder"), type = "character", default = "-1",
+                help = "folder with results, containing <ensemble>/<momentum>/<subfolder> [default %default]"),
+    make_option(c("-s", "--subfolder"), type = "character", default = "-1",
+                help = "subfolder after ensemble/momentum with the chosen HLT results [default %default]"),
+    make_option(c("-p", "--plotfolder"), type = "character", default = "-1",
+                help = "folder where plots and tables are stored; -1 uses the output folder of the L* results [default %default]"),
+    make_option(c("-o", "--outensemble"), type = "character", default = "cB211.07.Lstar",
+                help = "ensemble name under which the results at L* are stored [default %default]"),
+    make_option(c("-b", "--bmass"), type = "integer", default = "-1",
+                help = "index for bmass [default %default]"),
+    make_option(c("-e", "--error"), type = "character", default = "stat",
+                help = "errors included in data: stat or stat_HLT [default %default]")
+  )
+  parser <- OptionParser(usage = "%prog [options]", option_list = option_list)
+  args <- parse_args(parser, positional_arguments = 0)
+  opt <- args$options
+}
+
+opt$error <- sub("^_", "", opt$error)  ## accept both "stat" and "_stat"
+stopifnot(opt$error %in% c("stat", "stat_HLT"))
+stopifnot(opt$kernel %in% c("sigmoid", "erf"))
+if(opt$folder == "-1") stop("please set --folder")
+if(opt$subfolder == "-1") stop("please set --subfolder")
+if(opt$bmass < 0) stop("please set --bmass")
+
+erf <- function(x) 2 * pnorm(x * sqrt(2)) - 1
+
+if(opt$mode=="DG") {
+  modefolder <- "DGammaDq2"
+  zmax <- 2
+} else if(opt$mode=="DM") {
+  modefolder <- "DMDq2"
+  zmax <- 3
+} else if(opt$mode=="DM2") {
+  modefolder <- "DM2Dq2"
+  zmax <- 4
+} else {
+  stop("unknown mode ", opt$mode)
+}
+kernelstring <- ifelse(opt$kernel=="erf", "erf_", "")
+modeprefix <- ifelse(opt$mode=="DG", "", paste0("_", opt$mode))  ## same convention as sigma_modular_SCI.R
+
+hbarc <- 0.1973269804
+## lattice spacing of the B ensembles from 2411.08852 (same as afmall[1] in the contlim scripts)
+afmB <- 0.07948
+ensembles <- c("cB211.07.48", "cB211.07.64", "cB211.07.96")
+NL <- c(48, 64, 96)
+Lfm <- NL * afmB  ## 3.815, 5.087, 7.630 fm
+## Reference volume L* = 5.5 fm, taken from arXiv:2504.06063, Sec. VIII.A: C80, D96 and E112 "have been
+## generated at the same reference physical volume L* ~ 5.5 fm" (Fig. 11 interpolates to this value).
+## With the spacings above, 80*a_C = 5.455, 96*a_D = 5.458 and 112*a_E = 5.479 fm.
+Lstar <- 5.5
+
+## ---------------------------------------------------------------------------
+## helpers
+## ---------------------------------------------------------------------------
+
+# Builds the path of an HLT result file (chosen table or bootstrap samples) of one ensemble,
+# in the same layout as read by contlim_modular_CSI.R.
+infile <- function(ens, suffix) {
+  sprintf("%s/%s/%s/%s/%schosen_%sBJnu_m%d_%s_ik0%s", opt$folder, ens, opt$momentum, opt$subfolder,
+          modeprefix, kernelstring, opt$bmass, opt$momentum, suffix)
+}
+
+# Linear fit function in L, parametrised around L* so that pars[1] is directly
+# the interpolated value at L* (its bootstrap error comes out of the fit).
+fitfnlin <- function(pars, x, boot.r, ...) pars[1] + (x - Lstar)*pars[2]
+
+# Quadratic polynomial through the three points (x, y), evaluated at xout (Lagrange form).
+# With three volumes the quadratic fit has zero degrees of freedom, so it is this exact interpolation.
+lagrange3 <- function(x, y, xout) {
+  sapply(xout, function(x0) {
+    sum(sapply(1:3, function(i) y[i] * prod((x0 - x[-i]) / (x[i] - x[-i]))))
+  })
+}
+
+# Reproducible seed from a string: polynomial hash over all characters as in plot_rfacts_chosen.R,
+# here modulo the Mersenne prime 2^31-1 so that different labels practically never share a seed.
+string_seed <- function(s) {
+  h <- 0
+  for(b in as.integer(charToRaw(s))) h <- (h * 31 + b) %% 2147483647
+  h
+}
+
+# Gaussian noise for the systematic error of one result, seeded by the labels that identify it,
+# so the samples do not depend on loop order or on the other results of the run.
+sysnoise <- function(n, sd, labels) {
+  set.seed(string_seed(paste(labels, collapse="_")))
+  rnorm(n, 0, sd)
+}
+
+# Returns the row of a chosen table for given iz and ieps; stops if there is not exactly one,
+# so that missing or duplicated grid points are caught.
+getrow <- function(tab, iz, ieps, ens) {
+  sel <- which(tab$iz == iz & tab$ieps == ieps)
+  if(length(sel) != 1L) stop(sprintf("%s: %d rows for iz %d ieps %d (expected 1)", ens, length(sel), iz, ieps))
+  tab[sel, , drop=FALSE]
+}
+
+## ---------------------------------------------------------------------------
+## read input and check that the three volumes have the same grid and nboot
+## ---------------------------------------------------------------------------
+
+for(ens in ensembles) {
+  for(f in c(infile(ens, ".csv"), infile(ens, sprintf("_boots_err_%s.RDS", opt$error)))) {
+    if(!file.exists(f)) stop("result file cannot be read: ", f)
+  }
+}
+tables <- lapply(ensembles, function(ens) read.table(infile(ens, ".csv"), header=T))
+data <- lapply(ensembles, function(ens) readRDS(infile(ens, sprintf("_boots_err_%s.RDS", opt$error))))
+names(tables) <- names(data) <- ensembles
+
+dims <- sapply(data, dim)
+if(any(dims != dims[, 1])) {
+  stop("bootstrap arrays (iz, isigma, boot) of B48, B64, B96 differ in shape:\n",
+       paste(capture.output(print(dims)), collapse="\n"))
+}
+if(dims[1, 1] < zmax + 1) stop(sprintf("bootstrap arrays have %d iz entries, mode %s needs %d", dims[1, 1], opt$mode, zmax + 1))
+nsigma <- dims[2, 1]
+nboot <- dims[3, 1]
+
+## sigma grid: same ieps set for every iz and every volume, and the same sigma in GeV
+## (eps is sigma/M and mass is a*M, so sigma[GeV] = eps * mass / a[fm] * hbarc)
+sigmagrid <- array(NA, dim=c(zmax+1, nsigma))
+for(iz in 0:zmax) {
+  iepsall <- lapply(tables, function(tab) sort(tab$ieps[tab$iz == iz]))
+  for(k in 2:3) {
+    if(!identical(iepsall[[1]], iepsall[[k]])) {
+      stop(sprintf("sigma grid of %s differs from %s for iz %d: ieps %s vs %s", ensembles[k], ensembles[1], iz,
+                   paste(iepsall[[k]], collapse=","), paste(iepsall[[1]], collapse=",")))
+    }
+  }
+  if(!identical(as.numeric(iepsall[[1]]), as.numeric(0:(nsigma-1)))) {
+    stop(sprintf("iz %d: ieps %s do not match the %d sigma entries of the bootstrap arrays", iz,
+                 paste(iepsall[[1]], collapse=","), nsigma))
+  }
+  for(ieps in 0:(nsigma-1)) {
+    sig <- sapply(ensembles, function(ens) { r <- getrow(tables[[ens]], iz, ieps, ens); r$eps * r$mass / afmB * hbarc })
+    if(max(abs(sig - sig[1])) > 1e-4 * abs(sig[1])) {
+      stop(sprintf("iz %d ieps %d: sigma differs between volumes: %s GeV", iz, ieps, paste(format(sig, digits=8), collapse=", ")))
+    }
+    sigmagrid[iz+1, ieps+1] <- mean(sig)
+  }
+}
+
+## ---------------------------------------------------------------------------
+## output locations
+## ---------------------------------------------------------------------------
+
+outfolder <- sprintf("%s/%s/%s/%s", opt$folder, opt$outensemble, opt$momentum, opt$subfolder)
+dir.create(outfolder, showWarnings=FALSE, recursive=TRUE)
+if(opt$plotfolder == "-1") opt$plotfolder <- outfolder
+dir.create(file.path(opt$plotfolder, "fits"), showWarnings=FALSE, recursive=TRUE)
+outbase <- sprintf("%s/%s_FV_%s_m%d_%s_%s", opt$plotfolder, opt$mode, opt$kernel, opt$bmass, opt$momentum, opt$error)
+
+## ---------------------------------------------------------------------------
+## interpolation to L* for every iz and sigma
+## ---------------------------------------------------------------------------
+
+bootsLstar <- array(NA, dim=dim(data[[1]]))      ## linear fit at L* plus interpolation systematic
+bootsLstar_FV <- array(NA, dim=dim(data[[1]]))   ## same plus Delta_L (B96 comparison) as Gaussian noise
+deltaL <- array(NA, dim=c(zmax+1, nsigma))       ## Delta_L(iz, isigma), to be reused at C, D, E
+restable <- NULL
+
+pdf(paste0(outbase, ".pdf"), title="")
+for(iz in 0:zmax) {
+  for(ieps in 0:(nsigma-1)) {
+    rows <- lapply(ensembles, function(ens) getrow(tables[[ens]], iz, ieps, ens))
+    y <- sapply(rows, function(r) r$rho)
+    boots <- sapply(data, function(d) d[iz+1, ieps+1, ])   ## nboot x 3, volumes are independent
+    dy <- apply(boots, 2, sd, na.rm=TRUE)
+    sigma <- sigmagrid[iz+1, ieps+1]
+    if(any(!is.finite(y)) || any(!is.finite(dy))) {
+      warning(sprintf("iz %d ieps %d: non-finite input, skipped", iz, ieps), call.=FALSE)
+      next
+    }
+
+    ## linear interpolation in L (central value)
+    fitlin <- bootstrap.nlsfit(fn=fitfnlin, par.guess=c(mean(y), 0), y=y, x=Lfm, bsamples=boots,
+                               success.infos=1:4, na.rm=TRUE)
+    rholin <- fitlin$t0[1]
+    drholin <- fitlin$se[1]
+
+    ## quadratic interpolation in L (exact through the three points)
+    rhoquad <- lagrange3(Lfm, y, Lstar)
+    bootquad <- apply(boots, 1, function(b) lagrange3(Lfm, b, Lstar))
+    drhoquad <- sd(bootquad, na.rm=TRUE)
+
+    ## interpolation systematic: spread linear vs quadratic at L*, max-pull formula of eq. (92),
+    ## pull in units of the linear-fit error; it is part of the error of the L* result itself
+    pullinterp <- (rholin - rhoquad)/drholin
+    dsysinterp <- abs(rholin - rhoquad)*erf(abs(pullinterp)/sqrt(2))
+    drhoLstar <- sqrt(drholin^2 + dsysinterp^2)
+
+    ## finite-volume systematic Delta_L, eq. (96): L* result vs largest volume B96 (7.6 fm), pull in units
+    ## of the linear-fit error at L* (statistical only for --error stat; includes the HLT systematic for
+    ## --error stat_HLT), size via the max-pull formula of eq. (92); only the L* error enters the pull on
+    ## purpose: the smaller denominator gives a larger pull and hence a conservative (larger) Delta_L
+    pullFSE <- (rholin - y[3])/drholin
+    deltaLval <- abs(rholin - y[3])*erf(abs(pullFSE)/sqrt(2))
+    dtot <- sqrt(drhoLstar^2 + deltaLval^2)
+
+    ## bootstrap samples at L*: linear fit + interpolation systematic, and additionally Delta_L for _FV;
+    ## the Delta_L noise uses the same seed labels as addFV_modular.R, so it is fully correlated with C, D, E
+    labels <- c(opt$mode, opt$kernel, paste0("m", opt$bmass), opt$momentum, paste0("iz", iz), paste0("isigma", ieps))
+    deltaL[iz+1, ieps+1] <- deltaLval
+    bootsLstar[iz+1, ieps+1, ] <- fitlin$t[, 1] + sysnoise(nboot, dsysinterp, c(labels[1], "FVinterp", labels[-1]))
+    bootsLstar_FV[iz+1, ieps+1, ] <- bootsLstar[iz+1, ieps+1, ] + sysnoise(nboot, deltaLval, c(labels[1], "FV", labels[-1]))
+
+    restable <- rbind(restable, data.frame(
+      iz=iz, ieps=ieps, eps=rows[[2]]$eps, mass=rows[[2]]$mass, sigma=sigma, Lstar=Lstar,
+      rho=rholin, drho_stat=drholin, rho_quad=rhoquad, drho_quad=drhoquad,
+      pull_interp=pullinterp, dsys_interp=dsysinterp, drho_Lstar=drhoLstar,
+      pullFSE=pullFSE, deltaL=deltaLval, dtot=dtot,
+      rho_B48=y[1], drho_B48=dy[1], rho_B64=y[2], drho_B64=dy[2], rho_B96=y[3], drho_B96=dy[3]))
+    saveRDS(list(fitlin=fitlin, rhoquad=rhoquad, bootquad=bootquad, pull_interp=pullinterp, dsys_interp=dsysinterp,
+                 pullFSE=pullFSE, deltaL=deltaLval),
+            sprintf("%s/fits/%s_FV_%s_m%d_%s_%s_iz%d_isigma%d_fits.RDS", opt$plotfolder, opt$mode, opt$kernel,
+                    opt$bmass, opt$momentum, opt$error, iz, ieps))
+
+    ## plot: data vs L, linear fit with band, quadratic curve with band, result at L*
+    Lgrid <- seq(min(Lfm) - 0.2, max(Lfm) + 0.2, length.out=100)
+    quadcurve <- lagrange3(Lfm, y, Lgrid)
+    quadband <- apply(apply(boots, 1, function(b) lagrange3(Lfm, b, Lgrid)), 1, sd, na.rm=TRUE)
+    ylim <- range(y - dy, y + dy, rholin + c(-1, 1)*dtot, quadcurve - quadband, quadcurve + quadband)
+    plotwitherror(x=Lfm, y=y, dy=dy, xlim=range(Lgrid), ylim=ylim, xlab="L [fm]", ylab=modefolder, pch=1,
+                  main=sprintf("%s %s m%d %s iz %d sigma %.4f GeV", opt$mode, opt$kernel, opt$bmass, opt$momentum, iz, sigma))
+    polygon(x=c(Lgrid, rev(Lgrid)), y=c(quadcurve - quadband, rev(quadcurve + quadband)),
+            col=rgb(0, 0, 1, alpha=0.15), border=NA)
+    lines(Lgrid, quadcurve, col="blue")
+    plot(fitlin, rep=TRUE, plot.range=range(Lgrid), col="black", col.line="black", col.band="black", opacity.band=0.2)
+    abline(v=Lstar, lty=2, col="gray40")
+    plotwitherror(x=Lstar, y=rholin, dy=dtot, col="red", pch=20, rep=TRUE, cex=1.5)       ## with Delta_L
+    plotwitherror(x=Lstar, y=rholin, dy=drhoLstar, col="darkred", pch=20, rep=TRUE, lwd=3) ## without Delta_L
+    plotwitherror(x=Lstar + 0.05, y=rhoquad, dy=drhoquad, col="blue", pch=20, rep=TRUE)
+    text(x=Lfm, y=y + dy, labels=c("B48", "B64", "B96"), pos=3, cex=0.8)
+    legend("topright", legend=c("data", "linear in L", "quadratic in L",
+                                sprintf("L* = %.1f fm, interp. sys = %.2g, Delta_L(B96) = %.2g, P_FSE = %.2f",
+                                        Lstar, dsysinterp, deltaLval, pullFSE)),
+           col=c("black", "black", "blue", "red"), pch=c(1, NA, NA, 20), lty=c(NA, 1, 1, NA), cex=0.8)
+  }
+}
+
+## summary page as Fig. 12: P_FSE for all sigma and iz
+if(!is.null(restable)) {
+  cols <- rainbow(zmax + 1)
+  plot(x=seq_len(nrow(restable)), y=restable$pullFSE, col=cols[restable$iz + 1], pch=20,
+       ylim=range(-2.5, 2.5, restable$pullFSE, na.rm=TRUE), xlab="index (iz, sigma)", ylab="P_FSE",
+       main=sprintf("%s %s m%d %s %s: (rho(L*) - rho(B96)) / drho(L*)", opt$mode, opt$kernel, opt$bmass, opt$momentum, opt$error))
+  abline(h=c(-2, -1, 0, 1, 2), lty=c(2, 3, 1, 3, 2), col="gray40")
+  legend("topright", legend=paste("iz", 0:zmax), col=cols, pch=20)
+}
+invisible(dev.off())
+
+if(is.null(restable)) stop("no results at L* computed")
+
+## ---------------------------------------------------------------------------
+## write results
+## ---------------------------------------------------------------------------
+
+## Delta_L table and array (iz, isigma) for later use at the C, D and E spacings
+write.table(restable, paste0(outbase, ".csv"), row.names=FALSE)
+saveRDS(list(deltaL=deltaL, sigma=sigmagrid, Lstar=Lstar), paste0(outbase, "_deltaL.RDS"))
+
+## results at L* in the layout of the HLT results, so the sigma/contlim/integral scripts can read them
+## as ensemble <outensemble>: -e <error> without and -e <error>_FV with the finite-volume systematic
+saveRDS(bootsLstar, infile(opt$outensemble, sprintf("_boots_err_%s.RDS", opt$error)))
+saveRDS(bootsLstar_FV, infile(opt$outensemble, sprintf("_boots_err_%s_FV.RDS", opt$error)))
+## the mean-value table is read by the later scripts independently of --error, so the common file is
+## written from the stat run only; each run also keeps its own copy with the error tag
+write.table(restable, infile(opt$outensemble, sprintf("_%s.csv", opt$error)), row.names=FALSE)
+if(opt$error == "stat") write.table(restable, infile(opt$outensemble, ".csv"), row.names=FALSE)
+
+message(sprintf("wrote results at L* = %.1f fm to %s and plots/tables to %s", Lstar, outfolder, opt$plotfolder))
