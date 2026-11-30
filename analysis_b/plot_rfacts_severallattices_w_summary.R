@@ -87,6 +87,8 @@ if(opt$plotfolder=="-1") {
 
 stopifnot(opt$highr > opt$lowr)
 if(is.na(opt$ncompatible) || opt$ncompatible < 1) stop("--ncompatible must be an integer >= 1")
+## _nc<n> only labels outputs that depend on the eigenspace summaries (the PDF);
+## the _comb.csv and takensuggestions.txt come from the stability analysis alone.
 ncaddon <- sprintf("_nc%d", opt$ncompatible)
 
 if(!(opt$compareerror %in% c("sum", "sqrtsum", "lower"))) stop("invalid mode for building the compatibility matrix given!")
@@ -379,7 +381,7 @@ for(iz in 0:zmax) {
 
 if(numrfactsuggested!=0) {
   print(paste("took", numrfacttaken/numrfactsuggested, "of the suggested points"))
-  cat(paste("took", numrfacttaken/numrfactsuggested, "of the suggested points", opt$mode, opt$kernel, bmassaddon, opt$normnumber, opt$momentum, ncaddon, "\n"), file=sprintf("%s/takensuggestions.txt", opt$plotfolder), append=T)
+  cat(paste("took", numrfacttaken/numrfactsuggested, "of the suggested points", opt$mode, opt$kernel, bmassaddon, opt$normnumber, opt$momentum, "\n"), file=sprintf("%s/takensuggestions.txt", opt$plotfolder), append=T)
 }
 
 
@@ -390,4 +392,4 @@ for(ensemble in unique(ensembles)) {
 # if(opt$includeall) combined <- rbind(combined, rselectionlist[[4]], rselectionlist[[5]], rselectionlist[[6]])
 combined <- do.call(rbind, rselectionlist)
 combined <- combined[order(combined$iz, combined$ieps, combined$ensemble), ]
-write.table(x=combined, sprintf("%s/rfact_%s_%s%s_ik%d_%s%s_comb.csv", opt$plotfolder, opt$mode, opt$kernel, bmassaddon, opt$normnumber, opt$momentum, ncaddon), row.names=F, quote=F)
+write.table(x=combined, sprintf("%s/rfact_%s_%s%s_ik%d_%s_comb.csv", opt$plotfolder, opt$mode, opt$kernel, bmassaddon, opt$normnumber, opt$momentum), row.names=F, quote=F)
