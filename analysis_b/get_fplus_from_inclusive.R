@@ -46,7 +46,7 @@ bmassaddon <- ifelse(opt$bmass==-1, "", sprintf("_bmass_%d", opt$bmass))
 pdf(sprintf("%s/4Pt_inclusive%s_%s.pdf", opt$plotfolder, bmassaddon, opt$momentum), title="", height=11.7, width=16.6)
 
 
-setwd("~/Documents/heavymesons/scripts/analysis/")
+# setwd("~/Documents/heavymesons/scripts/analysis/")
 
 ## icomb: (1, FULL), (2, VPAR), (3, APAR), (4, VPERP), (5, APERP)
 icomb <- opt$icomb

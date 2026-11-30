@@ -40,7 +40,7 @@ if(opt$mode=="DG") {
   zmax <- 4
 }
 
-
+zmax
 erf <- function(x) 2 * pnorm(x * sqrt(2)) - 1
 
 print(opt$input)
@@ -85,6 +85,7 @@ for (iz in 0:zmax) {
       
     }
     filenamesyserr <- sprintf("%s/%s_%.2e/output%s/%s_%d_iset_0_ieps_%d_icomb_0.dat", opt$folder, opt$kernel, 10^(rfact-1), modefolder, opt$mode, iz, ieps)
+    print(filenamesyserr)
     datastabsyserr <- try(read.table(filenamesyserr, fill=TRUE, skip=3,
                                      col.names=c("ik", "spectreflag", "lambda_start",
                                                  "lambdalambda_start", "Bnorm", "A0", "AA0_min",
@@ -92,7 +93,7 @@ for (iz in 0:zmax) {
                                                  "C_ref", "C", "rho", "drho_stat", "drho_syst",
                                                  "drho_tot", "resflag")), silent=T)
     if(!inherits(datastabsyserr, "try-error")) {
-      datastabaa0syserr <- datastabsyserr[datastabsyserr$spectreflag==1 & datastabsyserr$resflag==1, ]
+      # datastabaa0syserr <- datastabsyserr[datastabsyserr$spectreflag==1 & datastabsyserr$resflag==1, ]
       datastabaa0syserr <- datastabsyserr[datastabsyserr$spectreflag==1 & datastabsyserr$ik==opt$n, ]
       datastabaa0syserr <- datastabaa0syserr[length(datastabaa0syserr$ik), ]
       #~                     datastabaa0$rfact <- rfact
@@ -103,7 +104,9 @@ for (iz in 0:zmax) {
   }
 }
 
-
+dim(ressyserr)
+dim(res)
+ressyserr
 stopifnot(dim(ressyserr)==dim(res))
 
 res$pull <- (res$rho-ressyserr$rho)/res$drho_stat

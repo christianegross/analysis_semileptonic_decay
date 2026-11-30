@@ -21,8 +21,8 @@ option_list <- list(
     help = "index for bmass [default %default]"),
     make_option(c("-n", "--normnumber"), type = "integer", default = "0",
     help = "index of norm to be analysed [default %default]"),
-    make_option(c("--includeE112"), action = "store_true", default = FALSE,
-                help = "if true, include E112 [default %default]")
+    make_option(c("--includeall"), action = "store_true", default = FALSE,
+                help = "if true, include all six ensembles [default %default]")
     
 )
 parser <- OptionParser(usage = "%prog [options]", option_list = option_list)
@@ -55,15 +55,19 @@ bmassaddon <- ifelse(opt$bmass==-1, "", sprintf("_bmass_%d", opt$bmass))
 
 
 
-if(opt$includeE112) ensembles <- c("cB211.07.64", "cC211.06.80", "cD211.054.96", "cE211.044.112")
-if(!opt$includeE112) ensembles <- c("cB211.07.64", "cC211.06.80", "cD211.054.96")
-
+if(opt$includeall) {
+    ensembles <- c("cB211.07.48", "cB211.07.64", "cB211.07.96", "cB211.07.64", "cC211.06.80", "cD211.054.96", "cE211.044.112")
+}
+if(!opt$includeall) {
+    ensembles <- c("cB211.07.64", "cC211.06.80", "cD211.054.96")
+}
 combined <- read.table(sprintf("%s/rfact_%s_%s%s_ik%d_%s_comb.csv", opt$plotfolder, opt$mode, opt$kernel, bmassaddon, opt$normnumber, opt$momentum), header=T)
 if(length(combined$ieps)==0) combined <- read.table(sprintf("%s/rfact_%s_%s%s_ik%d_%s_comb.csv", opt$plotfolder, opt$mode, opt$kernel, bmassaddon, opt$normnumber, opt$momentum), header=T, sep=",")
 if(length(combined$ieps)==0) stop("cannot read in resultfile")
 #~ print(dim(combined))
+stopifnot(sort(unique(ensembles))==sort(unique(combined$ensembles)))
 
-for(ensemble in ensembles) {
+for(ensemble in unique(ensembles)) {
     tmp <- combined[combined$ensemble==ensemble,]
 #~     print(dim(tmp))
     tmp <- tmp[, -7]

@@ -35,8 +35,8 @@ if (TRUE) {
                 help = "suggest the point with highest A/A0 that is compatible with the numsuggest points with smaller A/A0 [default %default]"),
     make_option(c("--compareerror"), type = "character", default = "sum",
                 help = "Give the mode with which to calculate the compatibility matrix [default %default]"),
-    make_option(c("--includeE112"), action = "store_true", default = FALSE,
-                help = "if true, include E112 [default %default]")
+    make_option(c("--includeall"), action = "store_true", default = FALSE,
+                help = "if true, include all lattices, else only B64, C80, D96 [default %default]")
     
   )
   parser <- OptionParser(usage = "%prog [options]", option_list = option_list)
@@ -70,6 +70,7 @@ determinesuggested <- function(res) {
 }
 
 
+
 if(opt$folder=="-1") {
   opt$folder <- sprintf("~/Documents/heavymesons/data/%s/%s", opt$channel, opt$momentum)
 }
@@ -98,21 +99,28 @@ rfacts <- 10^(opt$lowr:opt$highr)
 bmassaddon <- ifelse(opt$bmass==-1, "", sprintf("_bmass_%d", opt$bmass))
 
 
-pdf(sprintf("%s/rfact_%s_%s%s_ik%s_%s.pdf", opt$plotfolder, opt$mode, opt$kernel, bmassaddon, opt$normnumber, opt$momentum), title="", height=11.7*1.5*ifelse(opt$includeE112, 1.5, 1), width=16.6)
+pdf(sprintf("%s/rfact_%s_%s%s_ik%s_%s.pdf", opt$plotfolder, opt$mode, opt$kernel, bmassaddon, opt$normnumber, opt$momentum), title="", height=11.7*1.5*ifelse(opt$includeall, 1.3, 1), width=16.6*ifelse(opt$includeall, 2, 1))
+par(mai=c(0.38, 0.38, 0.01, 0.01), mgp=c(0.8, 0.8,0))
 
-if(opt$includeE112) ensembles <- c("cB211.07.64", "cC211.06.80", "cD211.054.96", "cE211.044.112")
-if(!opt$includeE112) ensembles <- c("cB211.07.64", "cC211.06.80", "cD211.054.96")
+if(opt$includeall) {
+    ensembles <- c("cB211.07.48", "cB211.07.64", "cB211.07.96", "cB211.07.64", "cC211.06.80", "cD211.054.96", "cE211.044.112")
+    par(mfcol=c(4, 2))
+}
+if(!opt$includeall) {
+    ensembles <- c("cB211.07.64", "cC211.06.80", "cD211.054.96")
+    par(mfrow=c(length(ensembles), 1))
+}
 rselectionlist <- list()
 
-for(ensemble in ensembles) {
+for(ensemble in unique(ensembles)) {
   filenamerfacts <- sprintf("%s/%s/%s/plots_backcomparison_3_sqrtsum/rfact_%s_%s%s_ik%d_%s.csv", opt$folder, ensemble, opt$momentum, opt$mode, opt$kernel, bmassaddon, opt$normnumber, opt$momentum)
-  
   resultsselected <- file.exists(filenamerfacts)
   if(resultsselected)  {
     rselection <- read.table(filenamerfacts, header=T, sep=",")
     if(length(rselection$ieps)==0) rselection <- read.table(filenamerfacts, header=T, sep=" ")
     if(length(rselection$ieps)==0) stop("cannot read in resultfile")
     rselectionlist[[ensemble]] <- rselection
+    opt$epsmax <- min(opt$epsmax, max(rselection$ieps))
   }
 }
 
@@ -128,12 +136,15 @@ pcol <- rgb(red=pcol[1],green=pcol[2],blue=pcol[3],alpha=pcol[4])
 
 for(iz in 0:zmax) {
   for(iepsilon in 0:min(opt$epsmax, 40)) {
-    par(mfrow=c(length(ensembles), 1))
+#~       print(iepsilon)
+#  for(iz in 0) {
+#    for(iepsilon in 0) {
     reslist <- list()
     addreslist <- list()
     suggestionlist <- list()
     ylims <- c()
-    for(ensemble in ensembles) {
+    for(ensemble in unique(ensembles)) {
+#~         print(ensemble)
       res <- data.frame(ik=c(), spectreflag=c(), lambda_start=c(), lambdalambda_start=c(), Bnorm=c(), A0=c(), AA0_min=c(), AA0_ref=c(), AA0=c(), BnormB_ref=c(), BnormB=c(), C_ref=c(), C=c(), rho=c(), drho_stat=c(), drho_syst=c(), drho_tot=c(), resflag=c(), rfact=c())
       rselection <- rselectionlist[[ensemble]]
       additionalres <- data.frame(ik=c(), spectreflag=c(), lambda_start=c(), lambdalambda_start=c(), Bnorm=c(), A0=c(), AA0_min=c(), AA0_ref=c(), AA0=c(), BnormB_ref=c(), BnormB=c(), C_ref=c(), C=c(), rho=c(), drho_stat=c(), drho_syst=c(), drho_tot=c(), resflag=c())
@@ -146,6 +157,15 @@ for(iz in 0:zmax) {
                                                "AA0_ref", "AA0", "BnormB_ref", "BnormB",
                                                "C_ref", "C", "rho", "drho_stat", "drho_syst",
                                                "drho_tot", "resflag")), silent=T)
+
+## faster with remote access, but slower on local files
+        # datastab <- try(data.table::fread(cmd = sprintf("grep -E '^[[:space:]]*[-0-9]' %s", shQuote(filename)),
+        #               header = FALSE, fill = TRUE,
+        #               col.names = c("ik", "spectreflag", "lambda_start",
+        #                             "lambdalambda_start", "Bnorm", "A0", "AA0_min",
+        #                             "AA0_ref", "AA0", "BnormB_ref", "BnormB",
+        #                             "C_ref", "C", "rho", "drho_stat", "drho_syst",
+        #                             "drho_tot", "resflag")), silent = TRUE)
         
         
         if(!inherits(datastab, "try-error")) {
@@ -175,6 +195,11 @@ for(iz in 0:zmax) {
       }
     }
     
+    if(opt$includeall)  {
+      plot.new()
+      text(0.5, 0.8, labels=paste(opt$channel, opt$ensemble, opt$momentum, opt$mode, "eps", iepsilon, "Z", iz, bmassaddon), cex=3)
+      text(0.5, 0.5, labels=sprintf("    B64 \nB48 C80 \nB64 D96 \nB96 E112"), cex=3)
+    }
     for(ensemble in ensembles) {
       res <- reslist[[ensemble]]
       additionalres <- addreslist[[ensemble]]
@@ -183,12 +208,13 @@ for(iz in 0:zmax) {
       
       if(length(res$AA0_ref) > 1) {
         
+#~         print(ensemble)
         ## plot additonal norms as grey points in background
         plot(NA, xlab="A/A0", ylab="rho", 
              main=paste(ensemble, opt$channel, opt$ensemble, opt$momentum, opt$mode, "eps", iepsilon, "Z", iz, bmassaddon), 
              log="x", 
              ylim=range(ylims),
-             xlim=range(res$AA0_ref[res$resflag==0]))
+             xlim=range(res$AA0_ref[res$resflag==1 & res$rfact <= 10^opt$highr & res$rfact >= 10^(opt$plotlowr-3)])*c(0.99, 1.02))
         for(ik in unique(additionalres$ik)) {
           polygon(x=c(additionalres$AA0_ref[additionalres$resflag==0 & additionalres$ik==ik], 
                       rev(additionalres$AA0_ref[additionalres$resflag==0 & additionalres$ik==ik])),
@@ -229,7 +255,9 @@ for(iz in 0:zmax) {
         }
       }
     }
-    par(mfrow=c(1, 1))
+#~     par(mfrow=c(1, 1))
+#~ dev.off()
+#~ stop()
   }
 }
 
@@ -241,9 +269,11 @@ if(numrfactsuggested!=0) {
 }
 
 
-for(ensemble in ensembles) {
+for(ensemble in unique(ensembles)) {
   rselectionlist[[ensemble]]$ensemble <- ensemble
 }
-combined <- rbind(rselectionlist[[1]], rselectionlist[[2]], rselectionlist[[3]])
+# combined <- rbind(rselectionlist[[1]], rselectionlist[[2]], rselectionlist[[3]])
+# if(opt$includeall) combined <- rbind(combined, rselectionlist[[4]], rselectionlist[[5]], rselectionlist[[6]])
+combined <- do.call(rbind, rselectionlist)
 combined <- combined[order(combined$iz, combined$ieps, combined$ensemble), ]
 write.table(x=combined, sprintf("%s/rfact_%s_%s%s_ik%d_%s_comb.csv", opt$plotfolder, opt$mode, opt$kernel, bmassaddon, opt$normnumber, opt$momentum), row.names=F, quote=F)
