@@ -1,4 +1,3 @@
-library("hadron")
 library("optparse")
 
 
@@ -23,7 +22,7 @@ option_list <- list(
     help = "index of norm to be analysed [default %default]"),
     make_option(c("--includeall"), action = "store_true", default = FALSE,
                 help = "if true, include all six ensembles [default %default]")
-    
+
 )
 parser <- OptionParser(usage = "%prog [options]", option_list = option_list)
 args <- parse_args(parser, positional_arguments = 0)
@@ -37,42 +36,35 @@ if(opt$plotfolder=="-1") {
     opt$plotfolder <- opt$folder
 }
 
-
-
-if(opt$mode=="DG") {
-    modefolder <- "DGammaDq2"
-    zmax <- 2
-} else if(opt$mode=="DM") {
-    modefolder <- "DMDq2"
-    zmax <- 3
-} else if(opt$mode=="DM2") {
-    modefolder <- "DM2Dq2"
-    zmax <- 4
-}
-
-
 bmassaddon <- ifelse(opt$bmass==-1, "", sprintf("_bmass_%d", opt$bmass))
 
-
-
 if(opt$includeall) {
-    ensembles <- c("cB211.07.48", "cB211.07.64", "cB211.07.96", "cB211.07.64", "cC211.06.80", "cD211.054.96", "cE211.044.112")
-}
-if(!opt$includeall) {
+    ensembles <- c("cB211.07.48", "cB211.07.64", "cB211.07.96", "cC211.06.80", "cD211.054.96", "cE211.044.112")
+} else {
     ensembles <- c("cB211.07.64", "cC211.06.80", "cD211.054.96")
 }
-combined <- read.table(sprintf("%s/rfact_%s_%s%s_ik%d_%s_comb.csv", opt$plotfolder, opt$mode, opt$kernel, bmassaddon, opt$normnumber, opt$momentum), header=T)
-if(length(combined$ieps)==0) combined <- read.table(sprintf("%s/rfact_%s_%s%s_ik%d_%s_comb.csv", opt$plotfolder, opt$mode, opt$kernel, bmassaddon, opt$normnumber, opt$momentum), header=T, sep=",")
-if(length(combined$ieps)==0) stop("cannot read in resultfile")
-#~ print(dim(combined))
-stopifnot(sort(unique(ensembles))==sort(unique(combined$ensembles)))
 
-for(ensemble in unique(ensembles)) {
-    tmp <- combined[combined$ensemble==ensemble,]
-#~     print(dim(tmp))
-    tmp <- tmp[, -7]
-#~     print(dim(tmp))
+combfile <- sprintf("%s/rfact_%s_%s%s_ik%d_%s_comb.csv", opt$plotfolder, opt$mode, opt$kernel, bmassaddon, opt$normnumber, opt$momentum)
+combined <- read.table(combfile, header=T)
+if(length(combined$ieps)==0) combined <- read.table(combfile, header=T, sep=",")
+if(length(combined$ieps)==0) stop("cannot read in resultfile ", combfile)
+if(!"ensemble" %in% names(combined)) stop("no column 'ensemble' in ", combfile)
+
+## every expected ensemble must be in the combined table and vice versa
+if(!setequal(ensembles, unique(combined$ensemble))) {
+    stop(sprintf("ensembles in %s (%s) do not match the expected ones (%s); use --includeall for all six",
+                 combfile, paste(sort(unique(combined$ensemble)), collapse=", "),
+                 paste(sort(ensembles), collapse=", ")))
+}
+
+for(ensemble in ensembles) {
+    tmp <- combined[combined$ensemble==ensemble, , drop=FALSE]
+    tmp$ensemble <- NULL
     tmp <- tmp[order(tmp$iz, tmp$ieps), ]
-    write.table(tmp, sprintf("%s/%s/%s/plots_backcomparison_3_sqrtsum/rfact_%s_%s%s_ik%d_%s.csv", opt$folder, ensemble, opt$momentum, opt$mode, opt$kernel, bmassaddon, opt$normnumber, opt$momentum), row.names=F, quote=F)
-    write(x = paste("##", ensemble), file = sprintf("%s/%s/%s/plots_backcomparison_3_sqrtsum/rfact_%s_%s%s_ik%d_%s.csv", opt$folder, ensemble, opt$momentum, opt$mode, opt$kernel, bmassaddon, opt$normnumber, opt$momentum), append = T)
+    outdir <- sprintf("%s/%s/%s/plots_backcomparison_3_sqrtsum", opt$folder, ensemble, opt$momentum)
+    dir.create(outdir, showWarnings=FALSE, recursive=TRUE)
+    outfile <- sprintf("%s/rfact_%s_%s%s_ik%d_%s.csv", outdir, opt$mode, opt$kernel, bmassaddon, opt$normnumber, opt$momentum)
+    write.table(tmp, outfile, row.names=F, quote=F)
+    write(x = paste("##", ensemble), file = outfile, append = T)
+    message(sprintf("wrote %s (%d row(s))", outfile, nrow(tmp)))
 }
