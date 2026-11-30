@@ -20,7 +20,9 @@ if (TRUE) {
     make_option(c("-e", "--error"), type = "character", default = "stat",
                 help = "index for bmass [default %default]"),
     make_option(c("-a", "--massfolder"), type = "character", default = "-1",
-                help = "location where data for mass is stored [default %default]")
+                help = "location where data for mass is stored [default %default]"),
+    make_option(c("-c", "--contlimtype"), type = "character", default = "linear3",
+                help = "continuum-limit result: linear3, aic3 or aic4 [default %default]")
 
   )
   parser <- OptionParser(usage = "%prog [options]", option_list = option_list)
@@ -48,6 +50,10 @@ if(opt$massfolder=="-1") opt$massfolder <- opt$folder
 
 errstring <- opt$error
 erf <- function(x) 2 * pnorm(x * sqrt(2)) - 1
+contlimtypes <- c("linear3", "aic3", "aic4")
+stopifnot(opt$contlimtype %in% contlimtypes)
+contlim_suffix <- c(linear3="linear", aic3="AIC3", aic4="AIC4")[opt$contlimtype]
+contlim_extrap <- c(linear3="linear", aic3="aic3", aic4="aic4")[opt$contlimtype]
 
 ## read in data
 if(file.exists(sprintf("%s/%s_SCI_contlimit_%s_m%d_%s.csv", opt$folder, opt$mode, opt$kernel, opt$bmass, errstring))) {
@@ -55,13 +61,15 @@ res <- read.table(sprintf("%s/%s_SCI_contlimit_%s_m%d_%s.csv", opt$folder, opt$m
 } else if (file.exists(sprintf("%s/%s_SCI_contlimit_%s_m%d_%s_cont.csv", opt$folder, opt$mode, opt$kernel, opt$bmass, errstring))) {
 res <- read.table(sprintf("%s/%s_SCI_contlimit_%s_m%d_%s_cont.csv", opt$folder, opt$mode, opt$kernel, opt$bmass, errstring), header=T)
 } else stop("table results could not be read in")
-res <- res[res$extrapolation=="linear", ]
+res <- res[res$extrapolation==contlim_extrap, ]
 
 masses <- read.table(sprintf("%s/masseslimit.csv", opt$massfolder), header=T)
 resint <- data.frame(iz=c(), int=c(), dint=c(), dsys=c(), pull=c(), type=c())
-bsint <- array(NA, dim=c(5, zmax+2, 1000))
-boot <- readRDS(sprintf("%s/%s_SCI_contlimit_%s_m%d_%s_linear.RDS", opt$folder, opt$mode, opt$kernel, opt$bmass, errstring))
-boot <- unlist(sapply(boot, getElement, name="boot"))
+boot <- readRDS(sprintf("%s/%s_SCI_contlimit_%s_m%d_%s_%s.RDS", opt$folder, opt$mode, opt$kernel, opt$bmass, errstring, contlim_suffix))
+boot <- sapply(boot, getElement, name="boot")
+nboot <- nrow(boot)
+if(nboot != 1000) warning(sprintf("nboot is %d, not 1000; using nboot from data", nboot))
+bsint <- array(NA, dim=c(5, zmax+2, nboot))
 
 pdf(sprintf("%s/%s_SCI_integral_%s_m%d_%s.pdf", opt$plotfolder, opt$mode, opt$kernel, opt$bmass, errstring), title="")
 
@@ -73,9 +81,9 @@ thetas <- c(1, 2, 3, 4, 5, 6, 7, 8, 9, 9.5)
 for(iz in 0:zmax) {
   ## set boundaries, integral points
 
-  yval <- c(0, res$DG[res$iz==iz])
+  yval <- c(0, res$rho[res$iz==iz])
 
-  bsamples <- array(NA, dim=c(1000, 11))
+  bsamples <- array(NA, dim=c(nboot, 11))
   bsamples[, 1] <- 0
   bsamples[, 2:11] <- boot[, paste0("iz", iz, "theta", thetas)]
   ## take out negative values
@@ -145,7 +153,7 @@ differences <- c(meanintspline - meaninttrapezoidal, meaninttrapezoidal-meanints
   bsint[2, iz+1, ] <- bsinttrapezoidal
   bsint[3, iz+1, ] <- bsintsimpson
   bsint[4, iz+1, ] <- bstot
-  bsint[5, iz+1, ] <- bstot + rnorm(1000, 0, dsys)
+  bsint[5, iz+1, ] <- bstot + rnorm(nboot, 0, dsys)
 }
 
 ## sum of all Z-components
@@ -154,9 +162,9 @@ differences <- c(meanintspline - meaninttrapezoidal, meaninttrapezoidal-meanints
 
 yval <- c(0)
 for(theta in unique(res$theta)) {
-  yval <- append(yval, sum(res$DG[res$theta==theta]))
+  yval <- append(yval, sum(res$rho[res$theta==theta]))
 }
-bsamples <- array(0, dim=c(1000, 11))
+bsamples <- array(0, dim=c(nboot, 11))
 bsamples[, 1] <- 0
 for(iz in 0:zmax){
   bsamples[, 2:11] <- bsamples[, 2:11] + boot[, paste0("iz", iz, "theta", thetas)]
@@ -206,7 +214,7 @@ bsintsimpson <- apply(X=bsamples, MARGIN=1, FUN=simpson, xval=xval, continue = T
                       replacelower=F, higherlimit = upperbound)
 
 meanint <- (meanintspline+meaninttrapezoidal+meanintsimpson)/3
-dtot <- sqrt((sd(bsintspline)^2 + sd(bsinttrapezoidal)^2 + sd(bsintsimpson)^2 + (meanint-meanintspline)^2 + (meanint-meaninttrapezoidal)^2 + (meanint-meaninttrapezoidal)^2)/3)
+dtot <- sqrt((sd(bsintspline)^2 + sd(bsinttrapezoidal)^2 + sd(bsintsimpson)^2 + (meanint-meanintspline)^2 + (meanint-meaninttrapezoidal)^2 + (meanint-meanintsimpson)^2)/3)
 bstot <- (bsintspline + bsinttrapezoidal + bsintsimpson)/3
   
   sdint <- sd(bstot)
@@ -228,7 +236,7 @@ bsint[1, zmax+2, ] <- bsintspline
 bsint[2, zmax+2, ] <- bsinttrapezoidal
 bsint[3, zmax+2, ] <- bsintsimpson
 bsint[4, zmax+2, ] <- bstot
-bsint[5, zmax+2, ] <- bstot + rnorm(1000, 0, dsys)
+bsint[5, zmax+2, ] <- bstot + rnorm(nboot, 0, dsys)
 
 ## save results
 write.table(resint, sprintf("%s/%s_SCI_integral_%s_m%d_%s_int.csv", opt$plotfolder, opt$mode, opt$kernel, opt$bmass, errstring), row.names=F)

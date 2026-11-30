@@ -67,8 +67,10 @@ if(externalweights) weightlist <- readRDS(opt$weightlist)
 masses <- read.table(sprintf("%s/masseslimit.csv", opt$massfolder), header=T)
 
 resint <- data.frame(iz=c(), int=c(), dint=c(), dsys=c(), pull=c(), type=c())
-bsint <- array(NA, dim=c(5, zmax+2, 1000))
 boot <- readRDS(sprintf("%s/%s_CSI_sigma_%s_m%d_%s.RDS", opt$folder, opt$mode, opt$kernel, opt$bmass, errstring))
+nboot <- dim(boot)[3]
+if(nboot != 1000) warning(sprintf("nboot is %d, not 1000; using nboot from data", nboot))
+bsint <- array(NA, dim=c(5, zmax+2, nboot))
 
 pdf(sprintf("%s/%s_CSI_integral_%s_m%d_%s.pdf", opt$plotfolder, opt$mode, opt$kernel, opt$bmass, errstring), title="")
 
@@ -78,9 +80,9 @@ upperbound <- (omegamax)^2
 for(iz in 0:zmax) {
   ## set boundaries, integral points
 
-  yval <- c(0, res$DG[res$mass==opt$bmass & res$iz==iz & res$kernel==opt$kernel])
+  yval <- c(0, res$rho[res$mass==opt$bmass & res$iz==iz & res$kernel==opt$kernel])
 
-  bsamples <- array(NA, dim=c(1000, 11))
+  bsamples <- array(NA, dim=c(nboot, 11))
   bsamples[, 1] <- 0
   bsamples[, 2:11] <- t(boot[iz+1, ,])
   ## take out negative values
@@ -153,7 +155,7 @@ differences <- c(meanintspline - meaninttrapezoidal, meaninttrapezoidal-meanints
   bsint[2, iz+1, ] <- bsinttrapezoidal
   bsint[3, iz+1, ] <- bsintsimpson
   bsint[4, iz+1, ] <- bstot
-  bsint[5, iz+1, ] <- bstot + rnorm(1000, 0, dsys)
+  bsint[5, iz+1, ] <- bstot + rnorm(nboot, 0, dsys)
 }
 
 ## sum of all Z-components
@@ -161,9 +163,9 @@ differences <- c(meanintspline - meaninttrapezoidal, meaninttrapezoidal-meanints
 
 yval <- c(0)
 for(theta in unique(res$theta)) {
-  yval <- append(yval, sum(res$DG[res$mass==opt$bmass & res$theta==theta & res$kernel==opt$kernel]))
+  yval <- append(yval, sum(res$rho[res$mass==opt$bmass & res$theta==theta & res$kernel==opt$kernel]))
 }
-bsamples <- array(NA, dim=c(1000, 11))
+bsamples <- array(NA, dim=c(nboot, 11))
 bsamples[, 1] <- 0
 bsamples[, 2:11] <- t(apply(boot, c(2, 3), sum))
 ## take out negative values
@@ -234,7 +236,7 @@ bsint[1, zmax+2, ] <- bsintspline
 bsint[2, zmax+2, ] <- bsinttrapezoidal
 bsint[3, zmax+2, ] <- bsintsimpson
 bsint[4, zmax+2, ] <- bstot
-bsint[5, zmax+2, ] <- bstot + rnorm(1000, 0, dsys)
+bsint[5, zmax+2, ] <- bstot + rnorm(nboot, 0, dsys)
 
 print(dsys)
 print(sd(bstot))

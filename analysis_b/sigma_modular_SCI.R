@@ -43,9 +43,8 @@ if(opt$mode=="DG") {
 }
 
 
-afm <- c(0.07957, 0.06821, 0.05692) ## superseeded, from 2206.15084
-afm <- c(0.07948, 0.06819, 0.05685) ## from 2411.08852
-ensembles <- c("cB211.07.64", "cC211.06.80", "cD211.054.96")
+afm <- c(0.07948, 0.06819, 0.05685, 0.04892) ## from 2411.08852
+ensembles <- c("cB211.07.64", "cC211.06.80", "cD211.054.96", "cE211.044.112")
 stopifnot(opt$ensemble %in% ensembles)
 afm <- afm[which(opt$ensemble == ensembles)]
 
@@ -74,17 +73,17 @@ thetas <- c(1, 2, 3, 4, 5, 6, 7, 8, 9, 9.5)
 
 erf <- function(x) 2 * pnorm(x * sqrt(2)) - 1
 
-res <- data.frame(ensemble=c(), mass=c(), iz=c(), theta=c(), DG=c(), dDG=c(), pull=c(), dsys=c(), kernel=c(), weight=c())
+res <- data.frame(ensemble=c(), mass=c(), iz=c(), theta=c(), rho=c(), drho=c(), pull=c(), dsys=c(), kernel=c(), weight=c())
 
 
-bootssigmoid <- array(NA, dim=c(3, 10, 1000))
-bootssigmoid_sys <- array(NA, dim=c(3, 10, 1000))
-bootserf <- array(NA, dim=c(3, 10, 1000))
-bootserf_sys <- array(NA, dim=c(3, 10, 1000))
-bootscomb <- array(NA, dim=c(3, 10, 1000))
-bootscomb_sys <- array(NA, dim=c(3, 10, 1000))
-bootsaic <- array(NA, dim=c(3, 10, 1000))
-bootsaic_sys <- array(NA, dim=c(3, 10, 1000))
+bootssigmoid <- NULL
+bootssigmoid_sys <- NULL
+bootserf <- NULL
+bootserf_sys <- NULL
+bootscomb <- NULL
+bootscomb_sys <- NULL
+bootsaic <- NULL
+bootsaic_sys <- NULL
 
 pdf(sprintf("%s/%s_SCI_sigma_m%d_%s_smear.pdf", opt$plotfolder, opt$mode, opt$bmass, errstring), title="")
 for(theta in thetas) {
@@ -98,8 +97,21 @@ for(theta in thetas) {
   
   bootsigmoid <- readRDS(sprintf("%s/th%s/%s/%schosen_BJnu_m%d_th%s_ik0_boots_err_%s.RDS", opt$folder, as.character(theta), opt$subfolder, ifelse(opt$mode=="DG", "", paste0("_", opt$mode)), opt$bmass, as.character(theta), errstring))
   booterf <- readRDS(sprintf("%s/th%s/%s/%schosen_erf_BJnu_m%d_th%s_ik0_boots_err_%s.RDS", opt$folder, as.character(theta), opt$subfolder, ifelse(opt$mode=="DG", "", paste0("_", opt$mode)), opt$bmass, as.character(theta), errstring))
+  if(is.null(bootssigmoid)) {
+    nboot <- dim(bootsigmoid)[3]
+    if(nboot != 1000) warning(sprintf("nboot is %d, not 1000; using nboot from data", nboot))
+    bootssigmoid <- array(NA, dim=c(zmax+1, length(thetas), nboot))
+    bootssigmoid_sys <- array(NA, dim=c(zmax+1, length(thetas), nboot))
+    bootserf <- array(NA, dim=c(zmax+1, length(thetas), nboot))
+    bootserf_sys <- array(NA, dim=c(zmax+1, length(thetas), nboot))
+    bootscomb <- array(NA, dim=c(zmax+1, length(thetas), nboot))
+    bootscomb_sys <- array(NA, dim=c(zmax+1, length(thetas), nboot))
+    bootsaic <- array(NA, dim=c(zmax+1, length(thetas), nboot))
+    bootsaic_sys <- array(NA, dim=c(zmax+1, length(thetas), nboot))
+  }
+  if(dim(bootsigmoid)[3] != nboot) stop("inconsistent number of bootstrap samples")
   
-  for(iz in 0:2) {
+  for(iz in 0:zmax) {
     fitfncomb <- ifelse(iz >= 2, fnsixcomb, fnfourcomb)
     fitfn <- ifelse(iz >= 2, fitfnz23, fitfnz01)
     
@@ -107,7 +119,7 @@ for(theta in thetas) {
     fiterf <- bootstrap.nlsfit(fn=fitfn, par.guess=c(1, 1, 1), y=tableerf$rho[tableerf$iz==iz], x=tableerf$sigma[tableerf$iz==iz]/2.5, bsamples=t(booterf[iz+1,, ]), success.infos = 1:4, na.rm=T)
     
     maskfn <- c(rep(T, 10), rep(F, 8))
-    bscomb <- array(c(t(bootsigmoid[iz+1,, ]), t(booterf[iz+1,, ])), dim=c(1000, 18))
+    bscomb <- array(c(t(bootsigmoid[iz+1,, ]), t(booterf[iz+1,, ])), dim=c(nboot, 18))
     
     fitcomb <- bootstrap.nlsfit(fn=fitfncomb, x=c(tablesigmoid$sigma[tablesigmoid$iz==iz], tableerf$sigma[tableerf$iz==iz]/2.5), 
                                 y=c(tablesigmoid$rho[tablesigmoid$iz==iz], tableerf$rho[tableerf$iz==iz]), bs=bscomb, 
@@ -146,33 +158,33 @@ for(theta in thetas) {
     ## if multiple values, determine sys error by calculating total error first and assuming errors add in quadrature
     pullsigmoid <- (fitsigmoid$t0[1]-fitsigmoid$y[1])/fitsigmoid$se[1]
     dsyssigmoid <- abs(fitsigmoid$t0[1]-fitsigmoid$y[1])*erf(abs(pullsigmoid)/sqrt(2))
-    res <- rbind(res, data.frame(mass=opt$bmass, iz=iz, theta=theta, DG=fitsigmoid$t0[1], dDG=fitsigmoid$se[1], pull=pullsigmoid, dsys=dsyssigmoid, kernel="sigmoid", weight=weights[1]))
+    res <- rbind(res, data.frame(mass=opt$bmass, iz=iz, theta=theta, rho=fitsigmoid$t0[1], drho=fitsigmoid$se[1], pull=pullsigmoid, dsys=dsyssigmoid, kernel="sigmoid", weight=weights[1]))
     
     pullerf <- (fiterf$t0[1]-fiterf$y[1])/fiterf$se[1]
     dsyserf <- abs(fiterf$t0[1]-fiterf$y[1])*erf(abs(pullerf)/sqrt(2))
-    res <- rbind(res, data.frame(mass=opt$bmass, iz=iz, theta=theta, DG=fiterf$t0[1], dDG=fiterf$se[1], pull=pullerf, dsys=dsyserf, kernel="erf", weight=weights[2]))
+    res <- rbind(res, data.frame(mass=opt$bmass, iz=iz, theta=theta, rho=fiterf$t0[1], drho=fiterf$se[1], pull=pullerf, dsys=dsyserf, kernel="erf", weight=weights[2]))
     
     pullcomb <- c((average-fiterf$y[which.min(fiterf$x)])/averagese, (average-fitsigmoid$y[which.min(fitsigmoid$x)])/fitcomb$se)
     maxindex <- which.max(abs(pullcomb))
     pullcomb <- pullcomb[maxindex]
     dsyscomb <- abs(fitcomb$t0[1]-c(fiterf$y[which.min(fiterf$x)], fitsigmoid$y[which.min(fitsigmoid$x)])[maxindex])*erf(abs(pullcomb)/sqrt(2))
-    res <- rbind(res, data.frame(mass=opt$bmass, iz=iz, theta=theta, DG=fitcomb$t0[1], dDG=fitcomb$se[1], pull=pullcomb, dsys=dsyscomb, kernel="comb", weight=weights[3]))
+    res <- rbind(res, data.frame(mass=opt$bmass, iz=iz, theta=theta, rho=fitcomb$t0[1], drho=fitcomb$se[1], pull=pullcomb, dsys=dsyscomb, kernel="comb", weight=weights[3]))
     
     ## for AIC, pull factor can come from sigmoid and erf
     pullaic <- c((average-fiterf$y[which.min(fiterf$x)])/averagese, (average-fitsigmoid$y[which.min(fitsigmoid$x)])/averagese)
     pullaic <- pullaic[which.max(abs(pullaic))]
     dtotaic <- sqrt(sum(sapply(listfits, function(x) x$se[1]^2)*weights) + sum(sapply(listfits, function(x) (x$t0[1]-average)^2)*weights))
     dsysaic <- sqrt(dtotaic^2-averagese^2)
-    res <- rbind(res, data.frame(mass=opt$bmass, iz=iz, theta=theta, DG=average, dDG=averagese, pull=pullaic, dsys=dsysaic, kernel="aic", weight=1))
+    res <- rbind(res, data.frame(mass=opt$bmass, iz=iz, theta=theta, rho=average, drho=averagese, pull=pullaic, dsys=dsysaic, kernel="aic", weight=1))
     
     bootssigmoid[iz+1, which(theta==thetas), ] <- fitsigmoid$t[, 1]
-    bootssigmoid_sys[iz+1, which(theta==thetas), ] <- fitsigmoid$t[, 1] + rnorm(1000, 0, dsyssigmoid)
+    bootssigmoid_sys[iz+1, which(theta==thetas), ] <- fitsigmoid$t[, 1] + rnorm(nboot, 0, dsyssigmoid)
     bootserf[iz+1, which(theta==thetas), ] <- fiterf$t[, 1]
-    bootserf_sys[iz+1, which(theta==thetas), ] <- fiterf$t[, 1] + rnorm(1000, 0, dsyserf)
+    bootserf_sys[iz+1, which(theta==thetas), ] <- fiterf$t[, 1] + rnorm(nboot, 0, dsyserf)
     bootscomb[iz+1, which(theta==thetas), ] <- fitcomb$t[, 1]
-    bootscomb_sys[iz+1, which(theta==thetas), ] <- fitcomb$t[, 1] + rnorm(1000, 0, dsyscomb)
+    bootscomb_sys[iz+1, which(theta==thetas), ] <- fitcomb$t[, 1] + rnorm(nboot, 0, dsyscomb)
     bootsaic[iz+1, which(theta==thetas), ] <- averageboot
-    bootsaic_sys[iz+1, which(theta==thetas), ] <- averageboot + rnorm(1000, 0, dsyserf)
+    bootsaic_sys[iz+1, which(theta==thetas), ] <- averageboot + rnorm(nboot, 0, dsysaic)
     saveRDS(list(fitsigmoid=fitsigmoid, fiterf=fiterf, fitcomb=fitcomb, average=average, averagese=averagese, weights=weights, dsysaic=dsysaic), sprintf("%s/fits/%s_SCI_sigma_%s_m%d_%s_th%s_iz%d_fits.RDS", opt$plotfolder, opt$mode, "sigmoid", opt$bmass, errstring, as.character(theta), iz))
     
   }

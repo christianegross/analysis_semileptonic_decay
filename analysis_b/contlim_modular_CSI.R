@@ -21,7 +21,9 @@ if (TRUE) {
     make_option(c("-b", "--bmass"), type = "integer", default = "-1",
                 help = "index for bmass [default %default]"),
     make_option(c("-e", "--error"), type = "character", default = "stat",
-                help = "index for bmass [default %default]")
+                help = "index for bmass [default %default]"),
+    make_option(c("-n", "--nlattice"), type = "integer", default = 3,
+                help = "number of lattice spacings: 3 or 4 [default %default]")
     
   )
   parser <- OptionParser(usage = "%prog [options]", option_list = option_list)
@@ -29,6 +31,8 @@ if (TRUE) {
   opt <- args$options
 }
 
+stopifnot(opt$nlattice %in% c(3, 4))
+nlat <- opt$nlattice
 
 erf <- function(x) 2 * pnorm(x * sqrt(2)) - 1
 
@@ -43,158 +47,199 @@ if(opt$mode=="DG") {
   zmax <- 4
 }
 
+ensnames <- c("cB211.07.64", "cC211.06.80", "cD211.054.96", "cE211.044.112")
+afm_all <- c(0.07948, 0.06819, 0.05685, 0.04892) ## from 2411.08852
+dafm_all <- c(1.1, 1.4, 0.9, 1.1)*1e-4
+use <- seq_len(nlat)
+afm <- afm_all[use]
+dafm <- dafm_all[use]
 
-B64 <- readRDS(sprintf("%s/cB211.07.64/%s/%s/chosen_%sBJnu_m%d_%s_ik0_boots_err_%s.RDS", opt$folder, opt$momentum, opt$subfolder, ifelse(opt$kernel=="erf", "erf_", ""), opt$bmass, opt$momentum, opt$error))
-nsigma <- dim(B64)[2]
-nboot <- dim(B64)[3]
+dat <- vector("list", nlat)
+tabs <- vector("list", nlat)
+for(i in use) {
+  dat[[i]] <- readRDS(sprintf("%s/%s/%s/%s/chosen_%sBJnu_m%d_%s_ik0_boots_err_%s.RDS", opt$folder, ensnames[i], opt$momentum, opt$subfolder, ifelse(opt$kernel=="erf", "erf_", ""), opt$bmass, opt$momentum, opt$error))
+  tabs[[i]] <- read.table(sprintf("%s/%s/%s/%s/chosen_%sBJnu_m%d_%s_ik0.csv", opt$folder, ensnames[i], opt$momentum, opt$subfolder, ifelse(opt$kernel=="erf", "erf_", ""), opt$bmass, opt$momentum), header=T)
+  stopifnot(dim(dat[[i]])[2] == dim(dat[[1]])[2])
+  stopifnot(dim(dat[[i]])[3] == dim(dat[[1]])[3])
+}
+nsigma <- dim(dat[[1]])[2]
+nboot <- dim(dat[[1]])[3]
+if(nboot != 1000) warning(sprintf("nboot is %d, not 1000; using nboot from data", nboot))
+afmbootsamples <- parametric.bootstrap(nboot, afm, dafm, 1234)^2
 
-C80 <- readRDS(sprintf("%s/cC211.06.80/%s/%s/chosen_%sBJnu_m%d_%s_ik0_boots_err_%s.RDS", opt$folder, opt$momentum, opt$subfolder, ifelse(opt$kernel=="erf", "erf_", ""), opt$bmass, opt$momentum, opt$error))
-stopifnot(nsigma == dim(C80)[2])
-stopifnot(nboot == dim(C80)[3])
-
-D96 <- readRDS(sprintf("%s/cD211.054.96/%s/%s/chosen_%sBJnu_m%d_%s_ik0_boots_err_%s.RDS", opt$folder, opt$momentum, opt$subfolder, ifelse(opt$kernel=="erf", "erf_", ""), opt$bmass, opt$momentum, opt$error))
-stopifnot(nsigma == dim(D96)[2])
-stopifnot(nboot == dim(D96)[3])
-
-E112 <- readRDS(sprintf("%s/cE211.044.112/%s/%s/chosen_%sBJnu_m%d_%s_ik0_boots_err_%s.RDS", opt$folder, opt$momentum, opt$subfolder, ifelse(opt$kernel=="erf", "erf_", ""), opt$bmass, opt$momentum, opt$error))
-stopifnot(nsigma == dim(E112)[2])
-stopifnot(nboot == dim(E112)[3])
-
-B64_table <- read.table(sprintf("%s/cB211.07.64/%s/%s/chosen_%sBJnu_m%d_%s_ik0.csv", opt$folder, opt$momentum, opt$subfolder, ifelse(opt$kernel=="erf", "erf_", ""), opt$bmass, opt$momentum), header=T)
-C80_table <- read.table(sprintf("%s/cC211.06.80/%s/%s/chosen_%sBJnu_m%d_%s_ik0.csv", opt$folder, opt$momentum, opt$subfolder, ifelse(opt$kernel=="erf", "erf_", ""), opt$bmass, opt$momentum), header=T)
-D96_table <- read.table(sprintf("%s/cD211.054.96/%s/%s/chosen_%sBJnu_m%d_%s_ik0.csv", opt$folder, opt$momentum, opt$subfolder, ifelse(opt$kernel=="erf", "erf_", ""), opt$bmass, opt$momentum), header=T)
-E112_table <- read.table(sprintf("%s/cE211.044.112/%s/%s/chosen_%sBJnu_m%d_%s_ik0.csv", opt$folder, opt$momentum, opt$subfolder, ifelse(opt$kernel=="erf", "erf_", ""), opt$bmass, opt$momentum), header=T)
-
-
-reslist <- list()
 reslistlinear <- list()
-reslistsys <- list()
 reslistlinearsys <- list()
-restable <- data.frame(iz=c(), isigma=c(), sigma=c(), DG=c(), dDG=c(), dsys=c(), dtot=c(), pull=c(), cutoff=c(), extrapolation=c())
+reslistaic3 <- list()
+reslistaic3sys <- list()
+if(nlat == 4) {
+  reslistaic4 <- list()
+  reslistaic4sys <- list()
+}
+restable <- data.frame(iz=c(), isigma=c(), sigma=c(), rho=c(), drho=c(), dsys=c(), dtot=c(), pull=c(), cutoff=c(), extrapolation=c())
 
 
 fitfnlin <- function(pars, x, boot.r, ...) pars[1] + x*pars[2]
 fitfncon <- function(pars, x, boot.r, ...) pars[1] + x*0
 fitfnsq <- function(pars, x, boot.r, ...) pars[1] + x*pars[2] + x^2*pars[3]
 
+fit_subset <- function(x, y, boots, nlat, idx, fn, guess) {
+  cols <- c(idx, nlat + idx)
+  bootstrap.nlsfit(x=x[idx], y=y[idx], bsamples=boots[, cols, drop=FALSE],
+                   fn=fn, par.guess=guess, success.infos=1:4)
+}
+
+aic_average <- function(fits, N) {
+  ok <- !sapply(fits, function(f) inherits(f, "try-error"))
+  fits <- fits[ok]
+  if(length(fits) == 0) stop("all fits in AIC set failed")
+  chis <- sapply(fits, function(f) f$chisqr)
+  k <- sapply(fits, function(f) length(f$par.guess))
+  aic <- chis + 2*k - N
+  weights <- exp(-0.5*(aic - min(aic)))
+  weights <- weights/sum(weights)
+  t0 <- sapply(fits, function(f) f$t0[1])
+  se <- sapply(fits, function(f) f$se[1])
+  average <- sum(t0*weights)
+  allboot <- do.call(cbind, lapply(fits, function(f) f$t[, 1]))
+  averageboot <- as.numeric(allboot %*% weights)
+  averagese <- sd(averageboot, na.rm=TRUE)
+  dtot <- sqrt(sum(se^2*weights) + sum((t0-average)^2*weights))
+  dsys <- sqrt(max(dtot^2-averagese^2, 0))
+  list(mean=average, sd=averagese, boot=averageboot, dsys=dsys, dtot=dtot,
+       weights=weights, fits=fits, t0=t0, se=se)
+}
+
+mk_res_linear <- function(fit, y, finest, iz, isigma, sigma) {
+  t0 <- fit$t0[1]
+  se <- fit$se[1]
+  pull <- (t0-y[finest])/se
+  dsys <- abs(t0-y[finest])*erf(abs(pull)/sqrt(2))
+  list(mean=t0, sd=se, boot=fit$t[, 1], pull=pull,
+       cutoff=(t0-y[finest])/t0, dsys=dsys,
+       dtot=sqrt(se^2+dsys^2), iz=iz, isigma=isigma, sigma=sigma,
+       slope=fit$t0[2], dslope=fit$se[2], fit=fit)
+}
+
+mk_res_aic <- function(avg, y, finest, iz, isigma, sigma) {
+  pull <- (avg$mean-y[finest])/avg$sd
+  list(mean=avg$mean, sd=avg$sd, boot=avg$boot, pull=pull,
+       cutoff=(avg$mean-y[finest])/avg$mean, dsys=avg$dsys,
+       dtot=avg$dtot, iz=iz, isigma=isigma, sigma=sigma,
+       weights=avg$weights, fits=avg$fits)
+}
+
+add_sys <- function(res) {
+  res$boot <- res$boot + rnorm(nboot, 0, res$dsys)
+  res
+}
+
 pdf(sprintf("%s/%s_CSI_contlimit_%s_m%d_%s_%s_cont.pdf", opt$plotfolder, opt$mode, opt$kernel, opt$bmass, opt$momentum, opt$error))
 
-afm <- c(0.07957, 0.06821, 0.05692) ## superseeded, from 2206.15084
-afm <- c(0.07948, 0.06819, 0.05685, 0.04892) ## from 2411.08852
-dafm <- c(1.1, 1.4, 0.9, 1.1)*1e-4
-afmbootsamples <- parametric.bootstrap(1000, afm, dafm, 1234)^2
 for(iz in 0:zmax) {
   for(isigma in 0:(nsigma-1)) {
     
-    sigmas <- c(B64_table$eps[B64_table$iz==iz & B64_table$ieps==isigma] * B64_table$mass[B64_table$iz==iz & B64_table$ieps==isigma], 
-                C80_table$eps[C80_table$iz==iz & C80_table$ieps==isigma] * C80_table$mass[C80_table$iz==iz & C80_table$ieps==isigma], 
-                D96_table$eps[D96_table$iz==iz & D96_table$ieps==isigma] * D96_table$mass[D96_table$iz==iz & D96_table$ieps==isigma], 
-                E112_table$eps[E112_table$iz==iz & E112_table$ieps==isigma] * E112_table$mass[E112_table$iz==iz & E112_table$ieps==isigma]) / afm * 0.1973269804
+    sigmas <- sapply(use, function(i) {
+      sel <- tabs[[i]]$iz==iz & tabs[[i]]$ieps==isigma
+      tabs[[i]]$eps[sel] * tabs[[i]]$mass[sel]
+    }) / afm * 0.1973269804
+    stopifnot(length(sigmas) == nlat)
     stopifnot(sd(sigmas) < 0.01*mean(sigmas))
     sigma <- mean(sigmas)
-    boots <- array(c(B64[iz+1, isigma+1, ], C80[iz+1, isigma+1, ], D96[iz+1, isigma+1, ], E112[iz+1, isigma+1, ], afmbootsamples), dim=c(nboot, 8))
-    y <- c(B64_table$rho[B64_table$iz==iz & B64_table$ieps==isigma], C80_table$rho[C80_table$iz==iz & C80_table$ieps==isigma], D96_table$rho[D96_table$iz==iz & D96_table$ieps==isigma], E112_table$rho[E112_table$iz==iz & E112_table$ieps==isigma])
+    y <- sapply(use, function(i) {
+      sel <- tabs[[i]]$iz==iz & tabs[[i]]$ieps==isigma
+      tabs[[i]]$rho[sel]
+    })
+    stopifnot(length(y) == nlat)
+    boots <- cbind(do.call(cbind, lapply(dat, function(d) d[iz+1, isigma+1, ])), afmbootsamples)
     
-    # perform fits and assign AIC weights
-    ## fits to perform: 
-    ## (B, C, D, E) parabolic, (B, C, D, E) linear, (C, D, E) linear, (D, E) constant
-    fit1 <- bootstrap.nlsfit(x=afm^2, y=y, bsamples=boots, fn=fitfnsq, par.guess=c(1, 1, 1), success.infos=1:4, mask=c(T, T, T, T))
-    weights <- c(exp(-1*(fit1$chisqr + 2 * 3 - length(fit1$x))/2))
-    fit2 <- bootstrap.nlsfit(x=afm^2, y=y, bsamples=boots, fn=fitfnlin, par.guess=c(1, 1), success.infos=1:4, mask=c(T, T, T, T))
-    weights[2] <- c(exp(-1*(fit2$chisqr + 2 * 2 - length(fit1$x))/2))
-    fit3 <- bootstrap.nlsfit(x=afm^2, y=y, bsamples=boots, fn=fitfnlin, par.guess=c(1, 1), success.infos=1:4, mask=c(F, T, T, T))
-    weights[3] <- c(exp(-1*(fit3$chisqr + 2 * 2 - length(fit1$x))/2))
-    fit4 <- try(bootstrap.nlsfit(x=afm^2, y=y, bsamples=boots, fn=fitfncon, par.guess=c(1), mask=c(F, F, T, T), success.infos=1:4))
-    if(inherits(fit4, "try-error")){
-        weights[4] <- 0
-        fit4 <- list(t0=c(0), se=c(0), t=array(rep(0, nboot), dim=c(nboot, 1)), failed=T)
+    idx_lin3 <- 1:3
+    idx_c3 <- 2:3
+    fit_lin3 <- fit_subset(afm^2, y, boots, nlat, idx_lin3, fitfnlin, c(1, 1))
+    fit_c3 <- try(fit_subset(afm^2, y, boots, nlat, idx_c3, fitfncon, c(1)), silent=TRUE)
+    avg3 <- aic_average(list(fit_lin3, fit_c3), 3)
+    
+    res_lin3 <- mk_res_linear(fit_lin3, y, 3, iz, isigma, sigma)
+    res_aic3 <- mk_res_aic(avg3, y, 3, iz, isigma, sigma)
+    res_lin3_sys <- add_sys(res_lin3)
+    res_aic3_sys <- add_sys(res_aic3)
+    
+    key <- paste0("iz", iz, "sigma", isigma)
+    reslistlinear[[key]] <- res_lin3
+    reslistlinearsys[[key]] <- res_lin3_sys
+    reslistaic3[[key]] <- res_aic3
+    reslistaic3sys[[key]] <- res_aic3_sys
+    
+    restable <- rbind(restable, data.frame(iz=iz, isigma=isigma, sigma=sigma,
+                                           rho=res_lin3$mean, drho=res_lin3$sd,
+                                           dsys=res_lin3$dsys, dtot=res_lin3$dtot,
+                                           pull=res_lin3$pull, cutoff=res_lin3$cutoff,
+                                           extrapolation="linear"))
+    restable <- rbind(restable, data.frame(iz=iz, isigma=isigma, sigma=sigma,
+                                           rho=res_aic3$mean, drho=res_aic3$sd,
+                                           dsys=res_aic3$dsys, dtot=res_aic3$dtot,
+                                           pull=res_aic3$pull, cutoff=res_aic3$cutoff,
+                                           extrapolation="aic3"))
+    
+    if(nlat == 4) {
+      idx_all <- 1:4
+      idx_lin43 <- 2:4
+      idx_c4 <- 3:4
+      fit_q4 <- fit_subset(afm^2, y, boots, nlat, idx_all, fitfnsq, c(1, 1, 1))
+      fit_lin4 <- fit_subset(afm^2, y, boots, nlat, idx_all, fitfnlin, c(1, 1))
+      fit_lin43 <- fit_subset(afm^2, y, boots, nlat, idx_lin43, fitfnlin, c(1, 1))
+      fit_c4 <- try(fit_subset(afm^2, y, boots, nlat, idx_c4, fitfncon, c(1)), silent=TRUE)
+      avg4 <- aic_average(list(fit_q4, fit_lin4, fit_lin43, fit_c4), 4)
+      res_aic4 <- mk_res_aic(avg4, y, 4, iz, isigma, sigma)
+      res_aic4_sys <- add_sys(res_aic4)
+      reslistaic4[[key]] <- res_aic4
+      reslistaic4sys[[key]] <- res_aic4_sys
+      restable <- rbind(restable, data.frame(iz=iz, isigma=isigma, sigma=sigma,
+                                             rho=res_aic4$mean, drho=res_aic4$sd,
+                                             dsys=res_aic4$dsys, dtot=res_aic4$dtot,
+                                             pull=res_aic4$pull, cutoff=res_aic4$cutoff,
+                                             extrapolation="aic4"))
+      histboot <- avg4$boot
     } else {
-        weights[4] <- c(exp(-1*(fit4$chisqr + 2 * 1 - length(fit1$x))/2))
-        fit4$failed=F
+      histboot <- avg3$boot
     }
     
-    ## AIC
-    weights <- weights/sum(weights)
-#~     print(weights)
-allfits <- list(fit1, fit2, fit3, fit4)
-
-    average <- sum(sapply(allfits, getElement, name="t0")[1, ]*weights)
-    allboot <- do.call(cbind, lapply(allfits, function(x) x$t[, 1]))
-    averageboot <- apply(allboot, 1, FUN = function(x) sum(x*weights))
-    averagese <- sd(averageboot, na.rm=T)
-    
-    ## plot with Histogramm of Bootstrap samples at the left side
     layout.matrix <- matrix(c(1, 2, 2, 2), nrow = 1, ncol = 4)
-    layout(mat = layout.matrix,
-           heights = 1, # Heights of the two rows
-           widths = 1) # Widths of the two columns
-
+    layout(mat = layout.matrix, heights = 1, widths = 1)
     mai <- par("mai")
     par(mai=c(mai[1], mai[2], mai[3], 0))
-    
-    myhist <- hist(averageboot, plot = FALSE, breaks=50)
-#~     myhist <- hist(c(fit1$t[, 1], fit2$t[, 1]), plot = FALSE, breaks=50)
+    myhist <- hist(histboot, plot = FALSE, breaks=50)
     nbars <- length(myhist$counts)
     midbreaks <- (myhist$breaks[2:(nbars+1)] + myhist$breaks[1:nbars]) / 2
-    plot(x=myhist$counts, y=midbreaks, 
-         xlim=c(max(myhist$counts), min(myhist$counts)),type="l",
-         ylim=range(myhist$breaks, fit1$t0[1] + c(-1, 1)*fit1$se[1], fit1$y+fit1$dy, fit1$y-fit1$dy),
-         xaxt="n", xlab="", ylab="DGDq2")
-
+    plot(x=myhist$counts, y=midbreaks,
+         xlim=c(max(myhist$counts), min(myhist$counts)), type="l",
+         xaxt="n", xlab="", ylab="rho")
     par(mai=c(mai[1], 0, mai[3], mai[2]))
-    plot(fit1, 
-         xlab="a^2[fm^2]", ylab="", main=paste("Z", iz, "sigma", isigma), 
-         plot.range=c(0, 0.07957^2), xlim=c(0, 0.07957^2), 
-         ylim=range(myhist$breaks, fit1$t0[1] + c(-1, 1)*fit1$se[1], fit1$y+fit1$dy, fit1$y-fit1$dy),
-         yaxt="n", col="black", col.band="black", col.line="black", opacity.band=weights[1])
-    if(!fit4$failed) {
-        plot(fit2, rep=T,
-         plot.range=c(0, 0.06821^2), xlim=c(0, 0.06821^2),
-         yaxt="n", col="blue", col.band="blue", col.line="blue", opacity.band=weights[2])
-     }
-     
-    plotwitherror(x=0, y=average, dy=averagese, col="red", pch=21, rep=T)
-    plotwitherror(x=0.0002, y=fit1$t0[1], dy=fit1$se[1], col="magenta", pch=21, rep=T)
-    plotwitherror(x=0.0002, y=fit2$t0[1], dy=fit2$se[1], col="magenta", pch=21, rep=T)
-    legend("top", legend=c(paste("linear, w=", format(weights[1], digits=2)), paste("constant, w=", format(weights[2], digits=2)), "result", "single results"),
-            col=c("black", "blue", "red", "magenta"), pch=c(1, 1, 21, 21), lty=c(1, 1, NA, NA))
+    plot(fit_lin3,
+         xlab="a^2[fm^2]", ylab="", main=paste("Z", iz, "sigma", isigma),
+         plot.range=c(0, max(afm^2)), xlim=c(0, max(afm^2)),
+         ylim=range(c(y, myhist$breaks, fit_lin3$t0[1] + c(-1, 1)*fit_lin3$se[1])),
+         yaxt="n", col="black", col.band="black", col.line="black", opacity.band=1)
+    if(nlat == 4) {
+      plot(fit_q4, rep=T,
+           plot.range=c(0, max(afm^2)), xlim=c(0, max(afm^2)),
+           yaxt="n", col="blue", col.band="blue", col.line="blue", opacity.band=1)
+    }
+    plotwitherror(x=0, y=res_aic3$mean, dy=res_aic3$sd, col="red", pch=21, rep=T)
+    if(nlat == 4) plotwitherror(x=0.0002, y=res_aic4$mean, dy=res_aic4$sd, col="darkgreen", pch=21, rep=T)
+    plotwitherror(x=0.0004, y=res_lin3$mean, dy=res_lin3$sd, col="magenta", pch=21, rep=T)
+    legend("top", legend=c("linear (3 coarsest)", ifelse(nlat==4, "AIC4", "AIC3"), "result"),
+           col=c("black", ifelse(nlat==4, "darkgreen", "red"), "magenta"), pch=c(1, 21, 21), lty=c(1, NA, NA))
     axis(side=4)
     par(mai=mai)
-    
-    pull <- (average-fit1$y[which.min(fit1$x)])/averagese
-    ## change this to be like in paper
-    dsys <- abs(average-fit1$y[which.min(fit1$x)])*erf(abs(pull)/sqrt(2))
-    dtot <- sqrt(sum(sapply(allfits, getElement, name="se")[1, ]*weights) + sum(sapply(allfits, function(x) (x$t0[1] - average)^2)*weights))
-    dsys <- sqrt(dtot^2-averagese^2)
-    
-    
-    ## change this for proper AIC
-    res <- list(mean=average, sd=averagese, boot=averageboot, pull=0, cutoff=(average-fit1$y[3])/average, 
-                dsys=0, dtot=averagese, iz=iz, isigma=isigma)
-    reslist[[paste0("iz", iz, "sigma", isigma)]] <- res
-    res <- list(mean=average, sd=averagese, boot=averageboot + rnorm(nboot, 0, dsys), pull=pull, cutoff=(average-fit1$y[3])/average, 
-                dsys=dsys, dtot=dtot, iz=iz, isigma=isigma)
-    reslistsys[[paste0("iz", iz, "sigma", isigma)]] <- res
-    
-    pulllin <- (fit2$t0[1]-fit2$y[which.min(fit2$x)])/fit2$se[1]
-    dsyslin <- abs(fit2$t0[1]-fit2$y[which.min(fit2$x)])*erf(abs(pulllin)/sqrt(2))
-    
-    reslin <- list(mean=fit2$t0[1], sd=fit2$se[1], boot=fit2$t[, 1], pull=0, cutoff=(fit2$t0[1]-fit2$y[3])/fit2$t0[1], 
-                dsys=0, dtot=fit2$se[1], iz=iz, isigma=isigma, slope=fit2$t0[2], dslope=fit2$se[2])
-    reslistlinear[[paste0("iz", iz, "sigma", isigma)]] <- reslin
-    reslin <- list(mean=fit2$t0[1], sd=fit2$se[1], boot=fit2$t[, 1] + rnorm(nboot, 0, dsyslin), pull=pulllin, cutoff=(fit2$t0[1]-fit2$y[3])/fit2$t0[1], 
-                dsys=dsyslin, dtot=sqrt(fit2$se[1]^2+dsyslin^2), iz=iz, isigma=isigma, slope=fit2$t0[2], dslope=fit2$se[2], fit=fit2)
-    reslistlinearsys[[paste0("iz", iz, "sigma", isigma)]] <- reslin
-    
-#~     res <- data.frame(iz=c(), isigma=c(), DG=c(), dDG=c(), dsys=c(), dtot=c(), pull=c(), cutoff=c(), extrapolation=c())
-
-    restable <- rbind(restable, data.frame(iz=iz, isigma=isigma, sigma=sigma, DG=average, dDG=averagese, dsys=dsys, dtot=dtot, pull=pull, cutoff=(average-fit1$y[3])/average, extrapolation="aic"))
-    restable <- rbind(restable, data.frame(iz=iz, isigma=isigma, sigma=sigma, DG=fit2$t0[1], dDG=fit2$se[1], dsys=dsyslin, dtot=sqrt(fit2$se[1]^2+dsyslin^2), pull=pulllin, cutoff=(fit2$t0[1]-fit2$y[which.min(fit1$x)])/fit2$t0[1], extrapolation="linear"))
   }
 }
 
-saveRDS(object=reslist, file=sprintf("%s/%s_CSI_contlimit_%s_m%d_%s_%s_AIC.RDS", opt$plotfolder, opt$mode, opt$kernel, opt$bmass, opt$momentum, opt$error))
 saveRDS(object=reslistlinear, file=sprintf("%s/%s_CSI_contlimit_%s_m%d_%s_%s_linear.RDS", opt$plotfolder, opt$mode, opt$kernel, opt$bmass, opt$momentum, opt$error))
-saveRDS(object=reslistsys, file=sprintf("%s/%s_CSI_contlimit_%s_m%d_%s_%s_cont_AIC.RDS", opt$plotfolder, opt$mode, opt$kernel, opt$bmass, opt$momentum, opt$error))
 saveRDS(object=reslistlinearsys, file=sprintf("%s/%s_CSI_contlimit_%s_m%d_%s_%s_cont_linear.RDS", opt$plotfolder, opt$mode, opt$kernel, opt$bmass, opt$momentum, opt$error))
+saveRDS(object=reslistaic3, file=sprintf("%s/%s_CSI_contlimit_%s_m%d_%s_%s_AIC3.RDS", opt$plotfolder, opt$mode, opt$kernel, opt$bmass, opt$momentum, opt$error))
+saveRDS(object=reslistaic3sys, file=sprintf("%s/%s_CSI_contlimit_%s_m%d_%s_%s_cont_AIC3.RDS", opt$plotfolder, opt$mode, opt$kernel, opt$bmass, opt$momentum, opt$error))
+if(nlat == 4) {
+  saveRDS(object=reslistaic4, file=sprintf("%s/%s_CSI_contlimit_%s_m%d_%s_%s_AIC4.RDS", opt$plotfolder, opt$mode, opt$kernel, opt$bmass, opt$momentum, opt$error))
+  saveRDS(object=reslistaic4sys, file=sprintf("%s/%s_CSI_contlimit_%s_m%d_%s_%s_cont_AIC4.RDS", opt$plotfolder, opt$mode, opt$kernel, opt$bmass, opt$momentum, opt$error))
+}
 write.table(restable, file=sprintf("%s/%s_CSI_contlimit_%s_m%d_%s_%s_cont.csv", opt$plotfolder, opt$mode, opt$kernel, opt$bmass, opt$momentum, opt$error))
