@@ -56,6 +56,7 @@ stopifnot(opt$highr > opt$lowr)
 
 if(!(opt$compareerror %in% c("sum", "sqrtsum", "lower"))) stop("invalid mode for building the compatibility matrix given!")
 
+## necessary for reading in the right data
 if(opt$mode=="DG") {
   modefolder <- "DGammaDq2"
   zmax <- 2
@@ -74,8 +75,10 @@ bmassaddon <- ifelse(opt$bmass==-1, "", sprintf("_bmass_%d", opt$bmass))
 
 pdf(sprintf("%s/rfact_%s_%s%s_ik%s_%s.pdf", opt$plotfolder, opt$mode, opt$kernel, bmassaddon, opt$normnumber, opt$momentum), title="", height=11.7, width=16.6)
 
+# Results
 filenamerfacts <- sprintf("%s/rfact_%s_%s%s_ik%d_%s.csv", opt$plotfolder, opt$mode, opt$kernel, bmassaddon, opt$normnumber, opt$momentum)
 
+# if results already exist, read in and plot later, try different separators
 resultsselected <- file.exists(filenamerfacts)
 if(resultsselected)  {
   rselection <- read.table(filenamerfacts, header=T, sep=",")
@@ -88,13 +91,16 @@ numrfactsuggested <- 0
 numrfacttaken <- 0
 
 ## opaque gray
-
 pcol <- col2rgb("gray", alpha=TRUE)/255 
 pcol[4] <- 0.5
 pcol <- rgb(red=pcol[1],green=pcol[2],blue=pcol[3],alpha=pcol[4])
 
+
 for(iz in 0:zmax) {
   for(iepsilon in 0:min(opt$epsmax, 40)) {
+      
+      
+## read in data, separate for target norm (opt$norm) and other norms
     res <- data.frame(ik=c(), spectreflag=c(), lambda_start=c(), lambdalambda_start=c(), Bnorm=c(), A0=c(), AA0_min=c(), AA0_ref=c(), AA0=c(), BnormB_ref=c(), BnormB=c(), C_ref=c(), C=c(), rho=c(), drho_stat=c(), drho_syst=c(), drho_tot=c(), resflag=c(), rfact=c())
     additionalres <- data.frame(ik=c(), spectreflag=c(), lambda_start=c(), lambdalambda_start=c(), Bnorm=c(), A0=c(), AA0_min=c(), AA0_ref=c(), AA0=c(), BnormB_ref=c(), BnormB=c(), C_ref=c(), C=c(), rho=c(), drho_stat=c(), drho_syst=c(), drho_tot=c(), resflag=c())
     
@@ -133,6 +139,7 @@ for(iz in 0:zmax) {
                   rev(additionalres$rho[additionalres$resflag==0 & additionalres$ik==ik]-additionalres$drho_stat[additionalres$resflag==0 & additionalres$ik==ik])), col=pcol, lty=0, lwd=0.001, border=pcol)
       }
       
+      ## points target norm in different colors for each A/B
       plotwitherror(x=res$AA0_ref[res$resflag==0], y=res$rho[res$resflag==0], dy=res$drho_stat[res$resflag==0], 
                     col=log10(res$rfact[res$resflag==0])+5, rep=T)
       grid()
@@ -190,18 +197,9 @@ for(iz in 0:zmax) {
 }
 
 
-#~ print(sprintf("%s/%s_%.2e/output%s/%s.dat", opt$folder, opt$kernel, rfacts[1], modefolder, modefolder))
 tmp <- read.table(sprintf("%s/%s_%.2e/output%s/%s.dat", opt$folder, opt$kernel, rfacts[1], modefolder, modefolder), col.names=c("mH", "iset", "w", "icomb", "idg", "ieps", "eps", "rho", "stat", "sys", "tot"))
 #~ print(tmp)
 tmp <- tmp[tmp$icomb==0 & tmp$idg <= zmax & tmp$ieps <= opt$epsmax, ]
-#~ print(tmp)
-
-#~ print(tmp$mH)
-#~ print(tmp$w)
-#~ print(tmp$idg)
-#~ print(tmp$ieps)
-#~ print(tmp$eps)
-#~ print(suggestedrfact)
 setfinalrresult <- data.frame(m=tmp$mH, w=tmp$w, iz=tmp$idg, ieps=tmp$ieps, eps=tmp$eps, statrfact=suggestedrfact)
 if(!file.exists(filenamerfacts)){
   write.table(x=setfinalrresult, file=filenamerfacts, col.names=T, row.names=F, sep=",")
