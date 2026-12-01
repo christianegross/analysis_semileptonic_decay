@@ -38,7 +38,6 @@ if (TRUE) {
 ms <- mode_settings(opt$mode)
 modefolder <- ms$modefolder
 zmax <- ms$zmax
-modeprefix <- ms$modeprefix
 
 
 ## lattice spacing of the ensemble; the B spacing is B64 without and the result at L* with --fse
@@ -61,10 +60,11 @@ res <- data.frame(ensemble=c(), mass=c(), iz=c(), theta=c(), rho=c(), drho=c(), 
 
 pdf(sprintf("%s/%s_SCI_sigma_m%d_%s_smear.pdf", outfolder, opt$mode, opt$bmass, errstring), title="")
 for(theta in thetas) {
-  infile <- function(kernelstring, suffix) sprintf("%s/th%s/%s/%schosen_%sBJnu_m%d_th%s_ik0%s", opt$folder, as.character(theta), opt$subfolder, modeprefix, kernelstring, opt$bmass, as.character(theta), suffix)
-  if(!file.exists(infile("", ".csv"))) stop(paste("result table cannot be read:", infile("", ".csv")))
-  tablesigmoid <- read.table(infile("", ".csv"), header=T)
-  tableerf <- read.table(infile("erf_", ".csv"), header=T)
+  ## HLT results of one kernel: <folder>/th<theta>/<subfolder>/<modeprefix>chosen_<kernel>_BJnu_m<mass>_th<theta>_ik0<suffix>
+  infile <- function(kernel, suffix) sprintf("%s/th%s/%s/%s_m%d_th%s_ik0%s", opt$folder, as.character(theta), opt$subfolder, chosen_stem(opt$mode, kernel), opt$bmass, as.character(theta), suffix)
+  if(!file.exists(infile("sigmoid", ".csv"))) stop(paste("result table cannot be read:", infile("sigmoid", ".csv")))
+  tablesigmoid <- read.table(infile("sigmoid", ".csv"), header=T)
+  tableerf <- read.table(infile("erf", ".csv"), header=T)
   ## rows in the order of the bootstrap arrays (iz, ieps), so that x, y and the samples belong together
   tablesigmoid <- tablesigmoid[order(tablesigmoid$iz, tablesigmoid$ieps), ]
   tableerf <- tableerf[order(tableerf$iz, tableerf$ieps), ]
@@ -74,8 +74,8 @@ for(theta in thetas) {
   tableerf$sigma <- tableerf$eps * tableerf$mass / afm * 0.1973269804
 
   ## bootstrap samples (iz, isigma, boot)
-  bootsigmoid <- readRDS(infile("", sprintf("_boots_err_%s.RDS", errstring)))
-  booterf <- readRDS(infile("erf_", sprintf("_boots_err_%s.RDS", errstring)))
+  bootsigmoid <- readRDS(infile("sigmoid", sprintf("_boots_err_%s.RDS", errstring)))
+  booterf <- readRDS(infile("erf", sprintf("_boots_err_%s.RDS", errstring)))
 
   ## allocate result arrays (iz, theta, boot) once the number of bootstrap samples is known
   if(theta == thetas[1]) {

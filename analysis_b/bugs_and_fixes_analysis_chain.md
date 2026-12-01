@@ -224,3 +224,14 @@ by `ieps`/`theta` value, `sigma_modular_CSI.R` matches samples by name. The mome
 
 Test: DG chains with and without `--fse` give bit-identical results to before; the continuum results of
 `contlim_results` are identical (to 1e-13) for all tested permutations of the four spacings.
+
+## 12. File names of the HLT results: `chosen_<kernel>` (added 1 Dec 2026)
+
+All scripts that read the chosen HLT results now expect `<modeprefix>chosen_<kernel>_BJnu_m<mass>_<momentum>_ik0...`,
+i.e. `chosen_sigmoid_BJnu...` and `chosen_erf_BJnu...` (before: `chosen_BJnu...` for sigmoid, `chosen_erf_BJnu...` for erf).
+The stem is built in one place, `chosen_stem(mode, kernel)` in `analysis_helpers.R`, and used by
+`contlim_modular_CSI.R`, `sigma_modular_SCI.R`, `finitevolume_modular.R` and `addFV_modular.R`; the last two also write
+the results at L* and the `_FV` files with this pattern. `plot_rfacts_chosen.R` (names given with `-i`/`-b`) and
+`split_combined_rfact_tables.R` (writes `rfact_...` tables) do not build these names and are unchanged.
+Existing HLT result files named `chosen_BJnu...` have to be renamed (or rewritten with `-b`) to `chosen_sigmoid_BJnu...`.
+Test: DG chains with and without `--fse` on renamed inputs give bit-identical results; DM2 reads `_DM2chosen_sigmoid_BJnu...`.

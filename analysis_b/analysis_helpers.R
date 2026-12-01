@@ -15,6 +15,12 @@ mode_settings <- function(mode) {
   stop("unknown mode ", mode)
 }
 
+# File-name stem of the chosen HLT results of one kernel: <modeprefix>chosen_<kernel>_BJnu,
+# e.g. chosen_sigmoid_BJnu (DG) or _DMchosen_erf_BJnu (DM).
+chosen_stem <- function(mode, kernel) {
+  paste0(mode_settings(mode)$modeprefix, "chosen_", kernel, "_BJnu")
+}
+
 ## ---------------------------------------------------------------------------
 ## lattice spacings and ensembles
 ## ---------------------------------------------------------------------------

@@ -47,8 +47,7 @@ zmax <- ms$zmax
 ensembles <- hlt_ensembles(opt$fse)[1:nspacings]
 afm <- afmall[1:nspacings]
 dafm <- dafmall[1:nspacings]
-kernelstring <- ifelse(opt$kernel=="erf", "erf_", "")
-modeprefix <- ms$modeprefix
+chosenstem <- chosen_stem(opt$mode, opt$kernel)  ## chosen_<kernel>_BJnu
 ## with --fse all results of this run go to the subfolder Lstar (same file names)
 opt$plotfolder <- fse_folder(opt$plotfolder, opt$fse)
 dir.create(opt$plotfolder, showWarnings=FALSE, recursive=TRUE)
@@ -56,8 +55,8 @@ nsptag <- paste0("nsp", nspacings)  ## number of lattice spacings, part of all o
 
 ## input tables come from the HLT step and keep its column names eps (= sigma/M) and ieps (= isigma)
 ## read bootstrap samples (iz, isigma, boot) and mean-value tables, ordered coarse -> fine
-data <- lapply(ensembles, function(ens) readRDS(sprintf("%s/%s/%s/%s/%schosen_%sBJnu_m%d_%s_ik0_boots_err_%s.RDS", opt$folder, ens, opt$momentum, opt$subfolder, modeprefix, kernelstring, opt$bmass, opt$momentum, opt$error)))
-tables <- lapply(ensembles, function(ens) read.table(sprintf("%s/%s/%s/%s/%schosen_%sBJnu_m%d_%s_ik0.csv", opt$folder, ens, opt$momentum, opt$subfolder, modeprefix, kernelstring, opt$bmass, opt$momentum), header=T))
+data <- lapply(ensembles, function(ens) readRDS(sprintf("%s/%s/%s/%s/%s_m%d_%s_ik0_boots_err_%s.RDS", opt$folder, ens, opt$momentum, opt$subfolder, chosenstem, opt$bmass, opt$momentum, opt$error)))
+tables <- lapply(ensembles, function(ens) read.table(sprintf("%s/%s/%s/%s/%s_m%d_%s_ik0.csv", opt$folder, ens, opt$momentum, opt$subfolder, chosenstem, opt$bmass, opt$momentum), header=T))
 nsigma <- dim(data[[1]])[2]
 nboot <- dim(data[[1]])[3]
 for(d in data) {

@@ -55,8 +55,7 @@ if(opt$bmass < 0) stop("please set --bmass")
 ms <- mode_settings(opt$mode)
 modefolder <- ms$modefolder
 zmax <- ms$zmax
-kernelstring <- ifelse(opt$kernel=="erf", "erf_", "")
-modeprefix <- ms$modeprefix
+chosenstem <- chosen_stem(opt$mode, opt$kernel)  ## chosen_<kernel>_BJnu
 
 ## lattice spacings per ensemble: afmtable in analysis_helpers.R (from 2411.08852)
 ensembles <- strsplit(opt$ensembles, ",")[[1]]
@@ -69,8 +68,8 @@ if(!all(ensembles %in% names(afmtable))) stop("unknown ensemble(s): ", paste(set
 # Builds the path of an HLT result file (chosen table or bootstrap samples) of one ensemble,
 # in the same layout as read by contlim_modular_CSI.R and finitevolume_modular.R.
 infile <- function(ens, suffix) {
-  sprintf("%s/%s/%s/%s/%schosen_%sBJnu_m%d_%s_ik0%s", opt$folder, ens, opt$momentum, opt$subfolder,
-          modeprefix, kernelstring, opt$bmass, opt$momentum, suffix)
+  sprintf("%s/%s/%s/%s/%s_m%d_%s_ik0%s", opt$folder, ens, opt$momentum, opt$subfolder,
+          chosenstem, opt$bmass, opt$momentum, suffix)
 }
 
 # Seed labels of the Delta_L noise. With full correlation they are exactly those of

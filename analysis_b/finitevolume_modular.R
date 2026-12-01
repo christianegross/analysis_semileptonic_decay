@@ -51,8 +51,7 @@ if(opt$bmass < 0) stop("please set --bmass")
 ms <- mode_settings(opt$mode)
 modefolder <- ms$modefolder
 zmax <- ms$zmax
-kernelstring <- ifelse(opt$kernel=="erf", "erf_", "")
-modeprefix <- ms$modeprefix
+chosenstem <- chosen_stem(opt$mode, opt$kernel)  ## chosen_<kernel>_BJnu
 
 ## lattice spacing of the B ensembles (afmtable in analysis_helpers.R, from 2411.08852)
 afmB <- afmtable[["cB211.07.64"]]
@@ -72,8 +71,8 @@ Lstar <- 5.5
 # Builds the path of an HLT result file (chosen table or bootstrap samples) of one ensemble,
 # in the same layout as read by contlim_modular_CSI.R.
 infile <- function(ens, suffix) {
-  sprintf("%s/%s/%s/%s/%schosen_%sBJnu_m%d_%s_ik0%s", opt$folder, ens, opt$momentum, opt$subfolder,
-          modeprefix, kernelstring, opt$bmass, opt$momentum, suffix)
+  sprintf("%s/%s/%s/%s/%s_m%d_%s_ik0%s", opt$folder, ens, opt$momentum, opt$subfolder,
+          chosenstem, opt$bmass, opt$momentum, suffix)
 }
 
 # Linear fit function in L, parametrised around L* so that pars[1] is directly
