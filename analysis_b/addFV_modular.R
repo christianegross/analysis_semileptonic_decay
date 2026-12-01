@@ -2,6 +2,10 @@ library("hadron")
 
 library("optparse")
 
+## common helper functions (analysis_helpers.R, in the same folder as this script)
+scriptfile <- sub("^--file=", "", grep("^--file=", commandArgs(trailingOnly=FALSE), value=TRUE))
+source(file.path(if(length(scriptfile) == 1L) dirname(normalizePath(scriptfile)) else ".", "analysis_helpers.R"))
+
 ## Adds the finite-volume systematic Delta_L(iz, sigma), determined on B48/B64/B96 by
 ## finitevolume_modular.R, to the HLT results of the C, D and E ensembles, which are all at the
 ## reference volume L* ~ 5.5 fm. As in arXiv:2504.06063, Sec. VIII.A, Delta_L is computed once and
@@ -48,25 +52,13 @@ if(opt$folder == "-1") stop("please set --folder")
 if(opt$subfolder == "-1") stop("please set --subfolder")
 if(opt$bmass < 0) stop("please set --bmass")
 
-if(opt$mode=="DG") {
-  modefolder <- "DGammaDq2"
-  zmax <- 2
-} else if(opt$mode=="DM") {
-  modefolder <- "DMDq2"
-  zmax <- 3
-} else if(opt$mode=="DM2") {
-  modefolder <- "DM2Dq2"
-  zmax <- 4
-} else {
-  stop("unknown mode ", opt$mode)
-}
+ms <- mode_settings(opt$mode)
+modefolder <- ms$modefolder
+zmax <- ms$zmax
 kernelstring <- ifelse(opt$kernel=="erf", "erf_", "")
-modeprefix <- ifelse(opt$mode=="DG", "", paste0("_", opt$mode))  ## same convention as sigma_modular_SCI.R
+modeprefix <- ms$modeprefix
 
-hbarc <- 0.1973269804
-## lattice spacings from 2411.08852, as afmall in the contlim scripts
-afmtable <- c(cB211.07.48=0.07948, cB211.07.64=0.07948, cB211.07.96=0.07948,
-              cC211.06.80=0.06819, cD211.054.96=0.05685, cE211.044.112=0.04892)
+## lattice spacings per ensemble: afmtable in analysis_helpers.R (from 2411.08852)
 ensembles <- strsplit(opt$ensembles, ",")[[1]]
 if(!all(ensembles %in% names(afmtable))) stop("unknown ensemble(s): ", paste(setdiff(ensembles, names(afmtable)), collapse=", "))
 
@@ -79,21 +71,6 @@ if(!all(ensembles %in% names(afmtable))) stop("unknown ensemble(s): ", paste(set
 infile <- function(ens, suffix) {
   sprintf("%s/%s/%s/%s/%schosen_%sBJnu_m%d_%s_ik0%s", opt$folder, ens, opt$momentum, opt$subfolder,
           modeprefix, kernelstring, opt$bmass, opt$momentum, suffix)
-}
-
-# Reproducible seed from a string: polynomial hash over all characters as in plot_rfacts_chosen.R,
-# here modulo the Mersenne prime 2^31-1 so that different labels practically never share a seed.
-string_seed <- function(s) {
-  h <- 0
-  for(b in as.integer(charToRaw(s))) h <- (h * 31 + b) %% 2147483647
-  h
-}
-
-# Gaussian noise for the systematic error of one result, seeded by the labels that identify it,
-# so the samples do not depend on loop order or on the other results of the run.
-sysnoise <- function(n, sd, labels) {
-  set.seed(string_seed(paste(labels, collapse="_")))
-  rnorm(n, 0, sd)
 }
 
 # Seed labels of the Delta_L noise. With full correlation they are exactly those of

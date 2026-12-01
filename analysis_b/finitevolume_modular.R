@@ -2,6 +2,10 @@ library("hadron")
 
 library("optparse")
 
+## common helper functions (analysis_helpers.R, in the same folder as this script)
+scriptfile <- sub("^--file=", "", grep("^--file=", commandArgs(trailingOnly=FALSE), value=TRUE))
+source(file.path(if(length(scriptfile) == 1L) dirname(normalizePath(scriptfile)) else ".", "analysis_helpers.R"))
+
 ## Finite-volume study as in arXiv:2504.06063, Sec. VIII.A (Figs. 11, 12, eqs. (92), (96)):
 ## the HLT results on B48, B64 and B96 (same lattice spacing a_B) are interpolated linearly and
 ## quadratically in L [fm] to the reference volume L*; the linear result is the central value and the
@@ -44,29 +48,18 @@ if(opt$folder == "-1") stop("please set --folder")
 if(opt$subfolder == "-1") stop("please set --subfolder")
 if(opt$bmass < 0) stop("please set --bmass")
 
-erf <- function(x) 2 * pnorm(x * sqrt(2)) - 1
-
-if(opt$mode=="DG") {
-  modefolder <- "DGammaDq2"
-  zmax <- 2
-} else if(opt$mode=="DM") {
-  modefolder <- "DMDq2"
-  zmax <- 3
-} else if(opt$mode=="DM2") {
-  modefolder <- "DM2Dq2"
-  zmax <- 4
-} else {
-  stop("unknown mode ", opt$mode)
-}
+ms <- mode_settings(opt$mode)
+modefolder <- ms$modefolder
+zmax <- ms$zmax
 kernelstring <- ifelse(opt$kernel=="erf", "erf_", "")
-modeprefix <- ifelse(opt$mode=="DG", "", paste0("_", opt$mode))  ## same convention as sigma_modular_SCI.R
+modeprefix <- ms$modeprefix
 
-hbarc <- 0.1973269804
-## lattice spacing of the B ensembles from 2411.08852 (same as afmall[1] in the contlim scripts)
-afmB <- 0.07948
+## lattice spacing of the B ensembles (afmtable in analysis_helpers.R, from 2411.08852)
+afmB <- afmtable[["cB211.07.64"]]
 ensembles <- c("cB211.07.48", "cB211.07.64", "cB211.07.96")
 NL <- c(48, 64, 96)
 Lfm <- NL * afmB  ## 3.815, 5.087, 7.630 fm
+ilargest <- which.max(Lfm)  ## B96, reference for Delta_L
 ## Reference volume L* = 5.5 fm, taken from arXiv:2504.06063, Sec. VIII.A: C80, D96 and E112 "have been
 ## generated at the same reference physical volume L* ~ 5.5 fm" (Fig. 11 interpolates to this value).
 ## With the spacings above, 80*a_C = 5.455, 96*a_D = 5.458 and 112*a_E = 5.479 fm.
@@ -85,7 +78,7 @@ infile <- function(ens, suffix) {
 
 # Linear fit function in L, parametrised around L* so that pars[1] is directly
 # the interpolated value at L* (its bootstrap error comes out of the fit).
-fitfnlin <- function(pars, x, boot.r, ...) pars[1] + (x - Lstar)*pars[2]
+fitfnlinL <- function(pars, x, boot.r, ...) pars[1] + (x - Lstar)*pars[2]
 
 # Quadratic polynomial through the three points (x, y), evaluated at xout (Lagrange form).
 # With three volumes the quadratic fit has zero degrees of freedom, so it is this exact interpolation.
@@ -93,21 +86,6 @@ lagrange3 <- function(x, y, xout) {
   sapply(xout, function(x0) {
     sum(sapply(1:3, function(i) y[i] * prod((x0 - x[-i]) / (x[i] - x[-i]))))
   })
-}
-
-# Reproducible seed from a string: polynomial hash over all characters as in plot_rfacts_chosen.R,
-# here modulo the Mersenne prime 2^31-1 so that different labels practically never share a seed.
-string_seed <- function(s) {
-  h <- 0
-  for(b in as.integer(charToRaw(s))) h <- (h * 31 + b) %% 2147483647
-  h
-}
-
-# Gaussian noise for the systematic error of one result, seeded by the labels that identify it,
-# so the samples do not depend on loop order or on the other results of the run.
-sysnoise <- function(n, sd, labels) {
-  set.seed(string_seed(paste(labels, collapse="_")))
-  rnorm(n, 0, sd)
 }
 
 # Returns the row of a chosen table for given iz and ieps; stops if there is not exactly one,
@@ -197,7 +175,7 @@ for(iz in 0:zmax) {
     }
 
     ## linear interpolation in L (central value)
-    fitlin <- bootstrap.nlsfit(fn=fitfnlin, par.guess=c(mean(y), 0), y=y, x=Lfm, bsamples=boots,
+    fitlin <- bootstrap.nlsfit(fn=fitfnlinL, par.guess=c(mean(y), 0), y=y, x=Lfm, bsamples=boots,
                                success.infos=1:4, na.rm=TRUE)
     rholin <- fitlin$t0[1]
     drholin <- fitlin$se[1]
@@ -217,8 +195,8 @@ for(iz in 0:zmax) {
     ## of the linear-fit error at L* (statistical only for --error stat; includes the HLT systematic for
     ## --error stat_HLT), size via the max-pull formula of eq. (92); only the L* error enters the pull on
     ## purpose: the smaller denominator gives a larger pull and hence a conservative (larger) Delta_L
-    pullFSE <- (rholin - y[3])/drholin
-    deltaLval <- abs(rholin - y[3])*erf(abs(pullFSE)/sqrt(2))
+    pullFSE <- (rholin - y[ilargest])/drholin
+    deltaLval <- abs(rholin - y[ilargest])*erf(abs(pullFSE)/sqrt(2))
     dtot <- sqrt(drhoLstar^2 + deltaLval^2)
 
     ## bootstrap samples at L*: linear fit + interpolation systematic, and additionally Delta_L for _FV;

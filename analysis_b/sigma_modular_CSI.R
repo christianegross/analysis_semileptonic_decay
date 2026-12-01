@@ -3,6 +3,10 @@ library("hadron")
 library("optparse")
 library("christianesfunctions")
 
+## common helper functions (analysis_helpers.R, in the same folder as this script)
+scriptfile <- sub("^--file=", "", grep("^--file=", commandArgs(trailingOnly=FALSE), value=TRUE))
+source(file.path(if(length(scriptfile) == 1L) dirname(normalizePath(scriptfile)) else ".", "analysis_helpers.R"))
+
 
 if (TRUE) {
   # set option list
@@ -20,7 +24,9 @@ if (TRUE) {
     make_option(c("-w", "--weightlist"), type = "character", default = "-1",
                 help = "weights to use for AIC average [default %default]"),
     make_option(c("-c", "--contlim"), type = "character", default = "lin3",
-                help = "continuum limit to use: aic4 (AIC, 4 spacings), aic3 (AIC, 3 spacings), lin3 (linear, 3 coarsest spacings) [default %default]")
+                help = "continuum limit to use: aic4 (AIC, 4 spacings), aic3 (AIC, 3 spacings), lin3 (linear, 3 coarsest spacings) [default %default]"),
+    make_option(c("--fse"), action = "store_true", default = FALSE,
+                help = "use the B result at L* (cB211.07.Lstar, finitevolume_modular.R) instead of B64; inputs and outputs of this chain are then in the subfolder Lstar [default %default]")
 
   )
   parser <- OptionParser(usage = "%prog [options]", option_list = option_list)
@@ -29,74 +35,21 @@ if (TRUE) {
 }
 
 
-erf <- function(x) 2 * pnorm(x * sqrt(2)) - 1
-
-if(opt$mode=="DG") {
-  modefolder <- "DGammaDq2"
-  zmax <- 2
-} else if(opt$mode=="DM") {
-  modefolder <- "DMDq2"
-  zmax <- 3
-} else if(opt$mode=="DM2") {
-  modefolder <- "DM2Dq2"
-  zmax <- 4
-}
+ms <- mode_settings(opt$mode)
+modefolder <- ms$modefolder
+zmax <- ms$zmax
 
 if(opt$plotfolder=="-1") opt$plotfolder <- opt$folder
+## with --fse the continuum-limit results are read from and all results written to the subfolder Lstar
+opt$folder <- fse_folder(opt$folder, opt$fse)
+opt$plotfolder <- fse_folder(opt$plotfolder, opt$fse)
 dir.create(file.path(opt$plotfolder, "fits"), showWarnings=FALSE, recursive=TRUE)
 
-# Maps the continuum-limit choice to the tag of the contlim output files and the result type
-# (aic4/aic3: AIC average with 4/3 spacings, lin3: linear fit through the 3 coarsest spacings).
-contlim_choice <- function(choice) {
-  switch(choice,
-         aic4=list(nsp="nsp4", type="AIC", extrapolation="aic"),
-         aic3=list(nsp="nsp3", type="AIC", extrapolation="aic"),
-         lin3=list(nsp="nsp3", type="linear", extrapolation="linear"),
-         stop("--contlim must be one of aic4, aic3, lin3"))
-}
 cl <- contlim_choice(opt$contlim)
-
-# Exponents (n1, n2) of the sigma fit c0 + c1 s^n1 + c2 s^n2 for contribution iz:
-# (2, 4) for iz = 0, 1; (4, 6) for iz = 2, 3; (6, 8) for iz = 4.
-sigmapowers <- function(iz) {
-  if(iz <= 1) return(c(2, 4))
-  if(iz <= 3) return(c(4, 6))
-  if(iz == 4) return(c(6, 8))
-  stop(paste("no sigma fit form defined for iz =", iz))
-}
-
-# Returns the single-kernel fit function c0 + c1 s^n1 + c2 s^n2
-# with the exponents of contribution iz.
-make_fitfn <- function(iz) {
-  n <- sigmapowers(iz)
-  function(pars, x, boot.r, ...) pars[1] + x^n[1]*pars[2] + x^n[2]*pars[3]
-}
-
-# Returns the combined fit function of both kernels with shared constant c0 and separate coefficients
-# per kernel (exponents of contribution iz); maskfn is TRUE for sigmoid and FALSE for erf points.
-make_fitfncomb <- function(iz) {
-  n <- sigmapowers(iz)
-  function(par, x, boot.r, maskfn, ...) par[1] + (par[2]*x^n[1] + par[3]*x^n[2])*maskfn + (par[4]*x^n[1] + par[5]*x^n[2])*(!maskfn)
-}
 
 ## the chosen continuum limit is part of all output file names
 errstring <- paste0(opt$error, "_", opt$contlim)
-# Reproducible seed from a string: polynomial hash over all characters as in plot_rfacts_chosen.R,
-# here modulo the Mersenne prime 2^31-1 so that different labels practically never share a seed.
-string_seed <- function(s) {
-  h <- 0
-  for(b in as.integer(charToRaw(s))) h <- (h * 31 + b) %% 2147483647
-  h
-}
-
-# Gaussian noise for the systematic error of one result, seeded by the labels that identify it,
-# so the samples do not depend on loop order or on the other results of the run.
-sysnoise <- function(n, sd, labels) {
-  set.seed(string_seed(paste(labels, collapse="_")))
-  rnorm(n, 0, sd)
-}
-
-thetas <- c(1, 2, 3, 4, 5, 6, 7, 8, 9, 9.5)
+thetas <- THETAS
 
 res <- data.frame(mass=c(), iz=c(), theta=c(), rho=c(), drho=c(), pull=c(), dsys=c(), kernel=c(), weight=c())
 

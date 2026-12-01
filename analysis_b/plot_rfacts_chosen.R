@@ -2,6 +2,10 @@ library("hadron")
 library("optparse")
 library("christianesfunctions")
 
+## common helper functions (analysis_helpers.R, in the same folder as this script)
+scriptfile <- sub("^--file=", "", grep("^--file=", commandArgs(trailingOnly=FALSE), value=TRUE))
+source(file.path(if(length(scriptfile) == 1L) dirname(normalizePath(scriptfile)) else ".", "analysis_helpers.R"))
+
 
 if (TRUE) {
   # set option list
@@ -15,126 +19,141 @@ if (TRUE) {
     make_option(c("-k", "--kernel"), type = "character", default = "sigmoid",
                 help = "kernel [default %default]"),
     make_option(c("-f", "--folder"), type = "character", default = "-1",
-                help = "folder with results [default %default]"),
+                help = "folder with results, .../<ensemble>/<momentum>/m<mass>_sigmaphys [default %default]"),
     make_option(c("-n", "--normnumber"), type = "integer", default = 0,
-                help = "index of norm to be analysed [default %default]")#,
-    #~     make_option(c("-b", "--bmass"), type = "integer", default = "-1",
-    #~     help = "index for bmass [default %default]")
+                help = "index of norm to be analysed [default %default]")
   )
   parser <- OptionParser(usage = "%prog [options]", option_list = option_list)
   args <- parse_args(parser, positional_arguments = 0)
   opt <- args$options
 }
 
-if(opt$basename=="") opt$basename <- opt$input
+if(opt$basename=="") opt$basename <- opt$inputname
 
 
-if(opt$mode=="DG") {
-  modefolder <- "DGammaDq2"
-  zmax <- 2
-} else if(opt$mode=="DM") {
-  modefolder <- "DMDq2"
-  zmax <- 3
-} else if(opt$mode=="DM2") {
-  modefolder <- "DM2Dq2"
-  zmax <- 4
-}
+ms <- mode_settings(opt$mode)
+modefolder <- ms$modefolder
+zmax <- ms$zmax
 
-zmax
-erf <- function(x) 2 * pnorm(x * sqrt(2)) - 1
+## the output files of the runs without _multi have a single norm, i.e. three header lines
+NHEADER <- 3
 
-print(opt$input)
+STABCOLS <- c("ik", "spectreflag", "lambda_start",
+              "lambdalambda_start", "Bnorm", "A0", "AA0_min",
+              "AA0_ref", "AA0", "BnormB_ref", "BnormB",
+              "C_ref", "C", "rho", "drho_stat", "drho_syst",
+              "drho_tot", "resflag")
 
-chosen <- read.table(opt$input, header=T, sep=",")
-if(length(chosen$ieps)==0) chosen <- read.table(opt$input, header=T, sep=" ")
+print(opt$inputname)
+
+chosen <- read.table(opt$inputname, header=T, sep=",")
+if(length(chosen$ieps)==0) chosen <- read.table(opt$inputname, header=T, sep=" ")
 if(length(chosen$ieps)==0) stop("cannot read in resultfile")
 
-res <- data.frame(ik=c(), spectreflag=c(), lambda_start=c(), lambdalambda_start=c(), Bnorm=c(), 
-                  A0=c(), AA0_min=c(), AA0_ref=c(), AA0=c(), BnormB_ref=c(), BnormB=c(), 
-                  C_ref=c(), C=c(), rho=c(), drho_stat=c(), drho_syst=c(), drho_tot=c(), resflag=c(), 
-                  rfact=c(), iz=c(), ieps=c(), eps=c(), mass=c())
-ressyserr <- data.frame(ik=c(), spectreflag=c(), lambda_start=c(), lambdalambda_start=c(), Bnorm=c(), 
-                        A0=c(), AA0_min=c(), AA0_ref=c(), AA0=c(), BnormB_ref=c(), BnormB=c(), 
-                        C_ref=c(), C=c(), rho=c(), drho_stat=c(), drho_syst=c(), drho_tot=c(), resflag=c(), 
-                        rfact=c(), iz=c(), ieps=c(), eps=c(), mass=c())
+# Builds the name of the HLT output file for one rfact (log10 of A/B), iz and ieps
+# in the run without _multi.
+hltfile <- function(log10rfact, iz, ieps) {
+  sprintf("%s/%s_%.2e/output%s/%s_%d_iset_0_ieps_%d_icomb_0.dat",
+          opt$folder, opt$kernel, 10^log10rfact, modefolder, opt$mode, iz, ieps)
+}
 
+# Reads one HLT output file and returns the last stability line (spectreflag 1) of the
+# analysed norm as a one-row data frame, or NULL if the file or such a line is missing.
+read_stability <- function(filename) {
+  datastab <- try(read.table(filename, fill=TRUE, skip=NHEADER, col.names=STABCOLS), silent=T)
+  if(inherits(datastab, "try-error")) return(NULL)
+  datastab <- datastab[datastab$spectreflag==1 & datastab$ik==opt$normnumber, , drop=FALSE]
+  if(nrow(datastab) == 0L) return(NULL)
+  datastab[nrow(datastab), , drop=FALSE]
+}
 
-tmpmass <- read.table(sprintf("%s/%s_%.2e/output%s/DGammaDq2.dat", opt$folder, opt$kernel, 10^4, modefolder), header=F)
-mass <- unique(tmpmass$V1)
-if(length(mass)>1) stop("more than one mass read")
-rm(tmpmass)
+# Returns ensemble, momentum and mass index taken from the folder path
+# .../<ensemble>/<momentum>/m<mass>_sigmaphys (missing parts become "").
+folder_tags <- function(folder) {
+  parts <- strsplit(folder, "/")[[1]]
+  pick <- function(pattern) { x <- parts[grepl(pattern, parts)]; if(length(x) == 0L) "" else x[length(x)] }
+  list(ensemble = pick("211"),
+       momentum = pick("^th[0-9.]+$"),
+       mass     = sub("_sigmaphys$", "", pick("^m[0-9]+_sigmaphys$")))
+}
+
+## heavy mass in lattice units: first column of <modefolder>.dat in any run of this kernel
+massfiles <- c(sapply(unique(chosen$statrfact[is.finite(chosen$statrfact)]),
+                      function(r) sprintf("%s/%s_%.2e/output%s/%s.dat", opt$folder, opt$kernel, 10^r, modefolder, modefolder)),
+               Sys.glob(sprintf("%s/%s_*/output%s/%s.dat", opt$folder, opt$kernel, modefolder, modefolder)))
+massfiles <- massfiles[file.exists(massfiles)]
+if(length(massfiles) == 0L) stop(sprintf("no %s.dat found under %s/%s_*/output%s", modefolder, opt$folder, opt$kernel, modefolder))
+mass <- unique(read.table(massfiles[[1]], header=F)$V1)
+if(length(mass)>1) stop("more than one mass read from ", massfiles[[1]])
+
+res <- NULL
+ressyserr <- NULL
+missing <- character()
 for (iz in 0:zmax) {
   for(ieps in unique(chosen$ieps)) {
-    
-    rfact <- chosen$statrfact[chosen$iz==iz & chosen$ieps==ieps]
-    filename <- sprintf("%s/%s_%.2e/output%s/%s_%d_iset_0_ieps_%d_icomb_0.dat", opt$folder, opt$kernel, 10^rfact, modefolder, opt$mode, iz, ieps)
-    datastab <- try(read.table(filename, fill=TRUE, skip=3,
-                               col.names=c("ik", "spectreflag", "lambda_start",
-                                           "lambdalambda_start", "Bnorm", "A0", "AA0_min",
-                                           "AA0_ref", "AA0", "BnormB_ref", "BnormB",
-                                           "C_ref", "C", "rho", "drho_stat", "drho_syst",
-                                           "drho_tot", "resflag")), silent=T)
-    if(!inherits(datastab, "try-error")) {
-      #~                     datastabaa0 <- datastab[datastab$spectreflag==1 & datastab$resflag==1 & datastab$ik, ]
-      datastabaa0 <- datastab[datastab$spectreflag==1 & datastab$ik==opt$n, ]
-      datastabaa0 <- datastabaa0[length(datastabaa0$ik), ]
-      #~                     datastabaa0$rfact <- rfact
-      datastabaa0 <- cbind(datastabaa0, data.frame(rfact=rfact, iz=iz, ieps=ieps, eps=chosen$eps[chosen$iz==iz & chosen$ieps==ieps], mass=mass))
-#~       print(datastabaa0)
-      res <- rbind(res, datastabaa0)
-      
+    sel <- chosen$iz==iz & chosen$ieps==ieps
+    if(sum(sel) == 0L) next
+    if(sum(sel) > 1L) stop(sprintf("more than one chosen line for iz %d ieps %d", iz, ieps))
+    rfact <- chosen$statrfact[sel]
+    if(!is.finite(rfact)) {
+      warning(sprintf("no chosen rfact for iz %d ieps %d, skipped", iz, ieps), call.=FALSE)
+      next
     }
-    filenamesyserr <- sprintf("%s/%s_%.2e/output%s/%s_%d_iset_0_ieps_%d_icomb_0.dat", opt$folder, opt$kernel, 10^(rfact-1), modefolder, opt$mode, iz, ieps)
-    print(filenamesyserr)
-    datastabsyserr <- try(read.table(filenamesyserr, fill=TRUE, skip=3,
-                                     col.names=c("ik", "spectreflag", "lambda_start",
-                                                 "lambdalambda_start", "Bnorm", "A0", "AA0_min",
-                                                 "AA0_ref", "AA0", "BnormB_ref", "BnormB",
-                                                 "C_ref", "C", "rho", "drho_stat", "drho_syst",
-                                                 "drho_tot", "resflag")), silent=T)
-    if(!inherits(datastabsyserr, "try-error")) {
-      # datastabaa0syserr <- datastabsyserr[datastabsyserr$spectreflag==1 & datastabsyserr$resflag==1, ]
-      datastabaa0syserr <- datastabsyserr[datastabsyserr$spectreflag==1 & datastabsyserr$ik==opt$n, ]
-      datastabaa0syserr <- datastabaa0syserr[length(datastabaa0syserr$ik), ]
-      #~                     datastabaa0$rfact <- rfact
-      datastabaa0syserr <- cbind(datastabaa0syserr, data.frame(rfact=rfact, iz=iz, ieps=ieps, eps=chosen$eps[chosen$iz==iz & chosen$ieps==ieps], mass=mass))
-      ressyserr <- rbind(ressyserr, datastabaa0syserr)
-      
+    info <- data.frame(rfact=rfact, iz=iz, ieps=ieps, eps=chosen$eps[sel], mass=mass)
+
+    filename <- hltfile(rfact, iz, ieps)
+    filenamesyserr <- hltfile(rfact - 1, iz, ieps)
+    rowstar <- read_stability(filename)
+    rowstarstar <- read_stability(filenamesyserr)
+    if(is.null(rowstar)) missing <- c(missing, filename)
+    if(is.null(rowstarstar)) missing <- c(missing, filenamesyserr)
+    if(!is.null(rowstar) && !is.null(rowstarstar)) {
+      res <- rbind(res, cbind(rowstar, info))
+      ressyserr <- rbind(ressyserr, cbind(rowstarstar, info))
     }
   }
 }
 
-dim(ressyserr)
-dim(res)
-ressyserr
-stopifnot(dim(ressyserr)==dim(res))
+if(length(missing) > 0L) {
+  stop(sprintf("%d HLT output file(s) missing or without a stability line for norm %d:\n%s",
+               length(missing), opt$normnumber, paste(missing, collapse="\n")), call.=FALSE)
+}
+if(is.null(res)) stop("no chosen results found")
 
+## res and ressyserr are filled pairwise, so row i refers to the same (iz, ieps) in both
+stopifnot(all(res$iz == ressyserr$iz), all(res$ieps == ressyserr$ieps))
+
+## HLT systematic, arXiv:2504.06063 eqs. (90)-(94): compare with A/B ten times smaller,
+## pull in units of the statistical error of the chosen point
 res$pull <- (res$rho-ressyserr$rho)/res$drho_stat
 res$dsys <- abs(res$rho-ressyserr$rho)*erf(abs(res$pull)/sqrt(2))
 
-folderelements <- strsplit(opt$folder, "/")
-ensemble <- folderelements[[1]][sapply(folderelements, function(x) grepl("211", x, fixed=T))[, 1]]
-if(length(ensemble) != 1) ensemble <- "someens"
-seed <- charToRaw(paste0(as.character(ensemble), as.character(opt$momentum), as.character(opt$bmass), "s", collapse="")) ## convert characteristics of system to long string
-seed <- readBin(seed, 'integer')%%131071 ## convert string to numeric, reduce number of digits by taking modulo the 17th Mersenne Prime
+## seed from ensemble, momentum, mass, mode and kernel, separated by "_" so that no two
+## different combinations give the same string; the kernel is needed because sigmoid and erf
+## results of the same point are combined in the sigma -> 0 fits
+tags <- folder_tags(opt$folder)
+ensemble <- if(tags$ensemble == "") "someens" else tags$ensemble
+seedstring <- paste(ensemble, tags$momentum, tags$mass, opt$mode, opt$kernel, "s", sep="_")
+seed <- string_seed(seedstring)
+message(sprintf("seed %d from '%s'", seed, seedstring))
 set.seed(seed)
 
 
-#~ print(res)
-
 pdf(paste0(opt$basename, ".pdf"), title="")
 for(iz in 0:zmax) {
+  if(!any(res$iz==iz)) next
   plotwitherror(x=res$eps[res$iz==iz], y=res$rho[res$iz==iz], dy=res$drho_stat[res$iz==iz],
                 ylab="rho", xlab="eps/m_H", main=paste("Z", iz))
 }
-dev.off()
+invisible(dev.off())
 
-print(paste0(opt$basename, ifelse(opt$basename==opt$input, "_chosen_data", ""), ".csv"))
-write.table(res, paste0(opt$basename, ifelse(opt$basename==opt$input, "_chosen_data", ""), ".csv"), row.names=F)
+chosendatafile <- paste0(opt$basename, ifelse(opt$basename==opt$inputname, "_chosen_data", ""), ".csv")
+print(chosendatafile)
+write.table(res, chosendatafile, row.names=F)
 
-boots <- chosenDGarray(basepath=opt$folder, tablechosen=paste0(opt$basename, ifelse(opt$basename==opt$input, "_chosen_data", ""), ".csv"), kernel=opt$kernel, ik=opt$normnumber)[1, , , ]
+boots <- chosenDGarray(basepath=opt$folder, tablechosen=chosendatafile, kernel=opt$kernel, ik=opt$normnumber)[1, , , ]
 saveRDS(boots, file=paste0(opt$basename, "_boots_err_stat.RDS"))
-boots_sys <- addsyshltDGarray(boots, paste0(opt$basename, ifelse(opt$basename==opt$input, "_chosen_data", ""), ".csv"))
+boots_sys <- addsyshltDGarray(boots, chosendatafile)
 saveRDS(boots_sys, file=paste0(opt$basename, "_boots_err_stat_HLT.RDS"))
 
 
@@ -142,32 +161,26 @@ saveRDS(boots_sys, file=paste0(opt$basename, "_boots_err_stat_HLT.RDS"))
 pdf(paste0(opt$basename, "_kernel.pdf"), title="")
 for (iz in 0:zmax) {
   for(ieps in unique(chosen$ieps)) {
-    
-    rfact <- chosen$statrfact[chosen$iz==iz & chosen$ieps==ieps]
-    eps <- chosen$eps[chosen$iz==iz & chosen$ieps==ieps]
-    filename <- sprintf("%s/%s_%.2e/output%s/%s_%d_iset_0_ieps_%d_icomb_0.dat", opt$folder, opt$kernel, 10^rfact, modefolder, opt$mode, iz, ieps)
-    data <- try(read.table(filename, fill=TRUE,
+    sel <- chosen$iz==iz & chosen$ieps==ieps
+    if(sum(sel) != 1L || !is.finite(chosen$statrfact[sel])) next
+    rfact <- chosen$statrfact[sel]
+    eps <- chosen$eps[sel]
+    filename <- hltfile(rfact, iz, ieps)
+    data <- try(read.table(filename, fill=TRUE, skip=NHEADER,
                            col.names=c("ik", "spectreflag", "omega",
                                        "kernel", "kernelbar", "kernelbarmkernel", "aM",
-                                       paste0("column", 8:18))))
-    if(!inherits(data, "try-error")) {
-      data <- data[-seq(1, 9), ]
-      data$ik <- as.integer(data$ik)
-      data <- data[data$spectreflag == 0, ]
-      plot(NA, xlim=c(min(data$omega), max(data$omega)),
-           ylim=c(min(c(0, data$kernelbar)), max(data$kernelbar)),
-           xlab="omega", ylab="kernel",
-           main=paste("iz", iz, "ieps", ieps, "eps", eps, "rfact", rfact))
-      
-      lines(x=data$omega[data$ik == opt$normnumber],
-            y=data$kernel[data$ik == opt$normnumber],
-            col="black")
-      
-      lines(x=data$omega[data$ik == opt$normnumber],
-            y=data$kernelbar[data$ik == opt$normnumber],
-            col="red")
-      legend(x="topright", col=c("black", "red"),
-             lty=c(1, 1), legend=c("kernel", "reconstructed"))
-    }
+                                       paste0("column", 8:18))), silent=T)
+    if(inherits(data, "try-error")) next
+    data <- data[data$spectreflag == 0 & data$ik == opt$normnumber, , drop=FALSE]
+    if(nrow(data) == 0L) next
+    plot(NA, xlim=range(data$omega),
+         ylim=range(c(0, data$kernel, data$kernelbar)),
+         xlab="omega", ylab="kernel",
+         main=paste("iz", iz, "ieps", ieps, "eps", eps, "rfact", rfact))
+    lines(x=data$omega, y=data$kernel, col="black")
+    lines(x=data$omega, y=data$kernelbar, col="red")
+    legend(x="topright", col=c("black", "red"),
+           lty=c(1, 1), legend=c("kernel", "reconstructed"))
   }
 }
+invisible(dev.off())
