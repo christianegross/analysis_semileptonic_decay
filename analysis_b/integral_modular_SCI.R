@@ -1,11 +1,11 @@
-library("hadron")
+## common helper functions (analysis_helpers.R, in the same folder as this script); sourced first,
+## because it loads hadron from HADRON_LIB before any other package can load another hadron version
+scriptfile <- sub("^--file=", "", grep("^--file=", commandArgs(trailingOnly=FALSE), value=TRUE))
+source(file.path(if(length(scriptfile) == 1L) dirname(normalizePath(scriptfile)) else ".", "analysis_helpers.R"))
+
 library("christianesfunctions")
 library("optparse")
 library("splines")
-
-## common helper functions (analysis_helpers.R, in the same folder as this script)
-scriptfile <- sub("^--file=", "", grep("^--file=", commandArgs(trailingOnly=FALSE), value=TRUE))
-source(file.path(if(length(scriptfile) == 1L) dirname(normalizePath(scriptfile)) else ".", "analysis_helpers.R"))
 
 
 if (TRUE) {
@@ -37,6 +37,8 @@ if (TRUE) {
 }
 
 
+## an error tag with FV (finite-volume error) is only valid together with --fse
+check_error_fse(opt$error, opt$fse)
 ms <- mode_settings(opt$mode)
 modefolder <- ms$modefolder
 zmax <- ms$zmax
@@ -84,6 +86,7 @@ for(iz in 0:zmax) {
   bsamples[, 2:11] <- boot[, paste0("iz", iz, "theta", thetas)]
   ## take out negative values
   # bsamples <- (bsamples + abs(bsamples))/2
+  check_boot_mean(yval[-1], bsamples[, -1], sprintf("spectrum Z %d, mass %d", iz, opt$bmass))
   intres <- integrate_spectrum(xval, yval, bsamples, upperbound, ylab=modefolder,
                                main=paste("spline interpolation mass", opt$bmass, "Z", iz))
   resint <- rbind(resint, data.frame(iz=iz, intres$rows))
@@ -104,11 +107,17 @@ for(iz in 0:zmax){
 }
 ## take out negative values
 # bsamples <- (bsamples + abs(bsamples))/2
+check_boot_mean(yval[-1], bsamples[, -1], sprintf("spectrum Z %d, mass %d", zmax+1, opt$bmass))
 intres <- integrate_spectrum(xval, yval, bsamples, upperbound, ylab=modefolder,
                              main=paste("spline interpolation mass", opt$bmass, "Z", zmax+1))
 resint <- rbind(resint, data.frame(iz=zmax+1, intres$rows))
 bsint[1:4, zmax+2, ] <- intres$boots
 bsint[5, zmax+2, ] <- intres$boots[4, ] + sysnoise(nboot, intres$dsys, c(opt$mode, "SCI", opt$kernel, paste0("m", opt$bmass), paste0("iz", zmax+1)))
+## summary page: pull factors of the integration systematic (average rows only; the single rules have pull 0),
+## as the P_FSE page of finitevolume_modular.R
+pullrows <- resint[resint$type == "average", ]
+plot_pull_summary(pullrows$pull, pullrows$iz, pullrows$type,
+                  main=sprintf("%s SCI integral %s m%d %s: pull between integration rules", opt$mode, opt$kernel, opt$bmass, errstring))
 dev.off()
 
 ## save results

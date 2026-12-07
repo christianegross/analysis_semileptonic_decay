@@ -1,10 +1,9 @@
-library("hadron")
-
-library("optparse")
-
-## common helper functions (analysis_helpers.R, in the same folder as this script)
+## common helper functions (analysis_helpers.R, in the same folder as this script); sourced first,
+## because it loads hadron from HADRON_LIB before any other package can load another hadron version
 scriptfile <- sub("^--file=", "", grep("^--file=", commandArgs(trailingOnly=FALSE), value=TRUE))
 source(file.path(if(length(scriptfile) == 1L) dirname(normalizePath(scriptfile)) else ".", "analysis_helpers.R"))
+
+library("optparse")
 
 ## Adds the finite-volume systematic Delta_L(iz, sigma), determined on B48/B64/B96 by
 ## finitevolume_modular.R, to the HLT results of the C, D and E ensembles, which are all at the
@@ -103,8 +102,8 @@ message(sprintf("Delta_L from %s (L* = %s fm), correlation across ensembles: %s"
 summary <- NULL
 for(ens in ensembles) {
   bootfile <- infile(ens, sprintf("_boots_err_%s.RDS", opt$error))
-  tabfile <- infile(ens, ".csv")
-  for(f in c(bootfile, tabfile)) if(!file.exists(f)) stop("result file cannot be read: ", f)
+  if(!file.exists(bootfile)) stop("result file cannot be read: ", bootfile)
+  tabfile <- meantable_file(infile(ens, ""), opt$error)  ## table of the error string or without its last part
   boots <- readRDS(bootfile)
   tab <- read.table(tabfile, header=T)
 
@@ -125,6 +124,7 @@ for(ens in ensembles) {
                      ens, iz, ieps, sigma, sigmafv[iz+1, ieps+1]))
       }
 
+      check_boot_mean(tab$rho[sel], boots[iz+1, ieps+1, ], sprintf("%s, %s, iz %d, ieps %d", ens, opt$momentum, iz, ieps))
       dL <- deltaL[iz+1, ieps+1]
       if(!is.finite(dL)) {
         warning(sprintf("%s iz %d ieps %d: no Delta_L available, result set to NA", ens, iz, ieps), call.=FALSE)

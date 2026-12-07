@@ -1,10 +1,9 @@
-library("hadron")
-
-library("optparse")
-
-## common helper functions (analysis_helpers.R, in the same folder as this script)
+## common helper functions (analysis_helpers.R, in the same folder as this script); sourced first,
+## because it loads hadron from HADRON_LIB before any other package can load another hadron version
 scriptfile <- sub("^--file=", "", grep("^--file=", commandArgs(trailingOnly=FALSE), value=TRUE))
 source(file.path(if(length(scriptfile) == 1L) dirname(normalizePath(scriptfile)) else ".", "analysis_helpers.R"))
+
+library("optparse")
 
 
 if (TRUE) {
@@ -40,6 +39,8 @@ stopifnot(opt$nspacings %in% c(3, 4))
 nspacings <- opt$nspacings
 
 errstring <- opt$error
+## an error tag with FV (finite-volume error) is only valid together with --fse
+check_error_fse(opt$error, opt$fse)
 ms <- mode_settings(opt$mode)
 modefolder <- ms$modefolder
 zmax <- ms$zmax
@@ -99,6 +100,7 @@ for(iz in 0:(zmax+1)) {
 
   boots <- array(c(sapply(data, function(d) d[iz+1, ]), afmbootsamples), dim=c(nboot, 2*nspacings))
   y <- sapply(tables, function(tab) pick_one(tab, tab$iz==iz, "int"))
+  check_boot_mean(y, boots[, 1:nspacings], sprintf("iz %d (%s)", iz, paste(ensembles, collapse=", ")))
   dy <- apply(boots[, 1:nspacings], 2, sd, na.rm=TRUE)
 
   ## fits entering the AIC average and the separate three-coarsest linear fit
@@ -117,6 +119,9 @@ for(iz in 0:(zmax+1)) {
   reslistlinearsys[[key]] <- c(out$reslinsys, iz=iz)
   restable <- rbind(restable, data.frame(iz=iz, out$rows))
 }
+## summary page: pull factors of all results (as the P_FSE page of finitevolume_modular.R)
+plot_pull_summary(restable$pull, restable$iz, restable$extrapolation,
+                  main=sprintf("%s SIC contlimit %s %s m%d %s %s: pull of the extrapolation vs finest spacing", opt$mode, opt$kernel, opt$integraltype, opt$bmass, errstring, nsptag))
 dev.off()
 
 outname <- function(suffix) sprintf("%s/%s_SIC_contlimit_%s_%s_m%d_%s_%s_%s", opt$plotfolder, opt$mode, opt$kernel, opt$integraltype, opt$bmass, errstring, nsptag, suffix)

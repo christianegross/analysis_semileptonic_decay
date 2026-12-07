@@ -1,10 +1,9 @@
-library("hadron")
-
-library("optparse")
-
-## common helper functions (analysis_helpers.R, in the same folder as this script)
+## common helper functions (analysis_helpers.R, in the same folder as this script); sourced first,
+## because it loads hadron from HADRON_LIB before any other package can load another hadron version
 scriptfile <- sub("^--file=", "", grep("^--file=", commandArgs(trailingOnly=FALSE), value=TRUE))
 source(file.path(if(length(scriptfile) == 1L) dirname(normalizePath(scriptfile)) else ".", "analysis_helpers.R"))
+
+library("optparse")
 
 
 if (TRUE) {
@@ -39,6 +38,8 @@ if (TRUE) {
 stopifnot(opt$nspacings %in% c(3, 4))
 nspacings <- opt$nspacings
 
+## an error tag with FV (finite-volume error) is only valid together with --fse
+check_error_fse(opt$error, opt$fse)
 ms <- mode_settings(opt$mode)
 modefolder <- ms$modefolder
 zmax <- ms$zmax
@@ -91,6 +92,7 @@ for(theta in thetas) {
 
     boots <- array(c(sapply(data, function(d) d[iz+1, which(theta==thetas), ]), afmbootsamples), dim=c(nboot, 2*nspacings))
     y <- sapply(tables, function(tab) tab$rho[tab$iz==iz & tab$theta==theta])
+    check_boot_mean(y, boots[, 1:nspacings], sprintf("theta %s, iz %d (%s)", theta, iz, paste(ensembles, collapse=", ")))
     dy <- apply(boots[, 1:nspacings], 2, sd, na.rm=TRUE)
 
     ## fits entering the AIC average and the separate three-coarsest linear fit
@@ -110,6 +112,9 @@ for(theta in thetas) {
     restable <- rbind(restable, data.frame(iz=iz, theta=theta, out$rows))
   }
 }
+## summary page: pull factors of all results (as the P_FSE page of finitevolume_modular.R)
+plot_pull_summary(restable$pull, restable$iz, restable$extrapolation,
+                  main=sprintf("%s SCI contlimit %s m%d %s %s: pull of the extrapolation vs finest spacing", opt$mode, opt$kernel, opt$bmass, opt$error, nsptag))
 dev.off()
 
 outname <- function(suffix) sprintf("%s/%s_SCI_contlimit_%s_m%d_%s_%s_%s", opt$plotfolder, opt$mode, opt$kernel, opt$bmass, opt$error, nsptag, suffix)

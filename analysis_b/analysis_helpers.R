@@ -1,6 +1,10 @@
 ## Common helper functions of the inclusive-decay analysis chain
 ## (contlim_/sigma_/integral_modular_*.R, finitevolume_modular.R, addFV_modular.R, plot_rfacts_chosen.R).
-## Sourced by every script; it has to be in the same folder as the scripts.
+## Sourced by every script before any other package is loaded; it has to be in the same folder as the scripts.
+
+## hadron library used by the whole chain: loaded here, so the path is set in one place only
+HADRON_LIB <- "/hadron/gross/hadron_prony/hadron_lib"
+library("hadron", lib.loc=HADRON_LIB)
 
 # Error function from the normal distribution function.
 # (R has no erf in base.)
@@ -53,6 +57,15 @@ fse_folder <- function(folder, fse) {
   if(fse) file.path(folder, FSEDIR) else folder
 }
 
+# Stops if the error tag asks for the finite-volume error (FV, e.g. stat_FV, stat_HLT_FV) without --fse:
+# the _FV bootstrap files exist only for the B result at L* and for C, D, E, not for cB211.07.64.
+check_error_fse <- function(error, fse) {
+  if(grepl("(^|_)FV(_|$)", error) && !fse) {
+    stop(sprintf("error tag '%s' contains the finite-volume error FV, which needs --fse (B at L* instead of B64)", error),
+         call.=FALSE)
+  }
+}
+
 # HLT ensemble names of the B, C, D and E spacings, coarse -> fine; with --fse the B spacing is the
 # result at L* from finitevolume_modular.R (cB211.07.Lstar) instead of cB211.07.64.
 hlt_ensembles <- function(fse) {
@@ -77,11 +90,66 @@ string_seed <- function(s) {
   h
 }
 
-# Gaussian noise for the systematic error of one result, seeded by the labels that identify it,
-# so the samples do not depend on loop order or on the other results of the run.
+# Gaussian noise for the systematic error of one result, seeded by the labels that identify it, so the samples
+# do not depend on loop order or on other results; shifted to sample mean exactly 0, so adding it keeps the mean.
 sysnoise <- function(n, sd, labels) {
   set.seed(string_seed(paste(labels, collapse="_")))
-  rnorm(n, 0, sd)
+  noise <- rnorm(n, 0, sd)
+  noise - mean(noise)
+}
+
+## ---------------------------------------------------------------------------
+## consistency of mean values and bootstrap samples
+## ---------------------------------------------------------------------------
+
+## largest allowed relative difference between a central value and the mean of its bootstrap samples
+MEANTOL <- 0.01
+
+# Mean-value table of HLT results for the error string err (e.g. stat_HLT_FV): <base>_<err>.csv if it exists,
+# else the table of err without its last part (stat_HLT_FV -> stat_HLT, stat -> <base>.csv); stops otherwise.
+meantable_file <- function(base, err) {
+  parts <- strsplit(err, "_")[[1]]
+  shorter <- paste(head(parts, -1), collapse="_")
+  candidates <- c(paste0(base, "_", err, ".csv"), paste0(base, if(shorter == "") "" else paste0("_", shorter), ".csv"))
+  found <- candidates[file.exists(candidates)]
+  if(length(found) == 0L) stop("no mean-value table for error ", err, ", tried:\n", paste(candidates, collapse="\n"))
+  found[1]
+}
+
+# Stops if central values and the means of their bootstrap samples (one column per value) differ by more than
+# MEANTOL relative to the central value, i.e. if a mean table and a bootstrap file do not belong together.
+check_boot_mean <- function(mean, boots, label, tol=MEANTOL) {
+  bootmean <- if(is.null(dim(boots))) mean(boots, na.rm=TRUE) else colMeans(boots, na.rm=TRUE)
+  stopifnot(length(bootmean) == length(mean))
+  bad <- which(abs(bootmean - mean) > tol*abs(mean))
+  if(length(bad) > 0L) {
+    stop(sprintf("%s: central value and mean of the bootstrap samples differ by more than %g%%:\n%s", label, 100*tol,
+                 paste(sprintf("  value %d: central %.6g, bootstrap mean %.6g", bad, mean[bad], bootmean[bad]), collapse="\n")))
+  }
+  invisible(TRUE)
+}
+
+## ---------------------------------------------------------------------------
+## summary plot of pull factors
+## ---------------------------------------------------------------------------
+
+# Draws one summary page with the pull factors of all results of a run (also used by finitevolume_modular.R):
+# colour = iz, symbol = method (extrapolation, kernel, ...), lines at 0, +-1, +-2. The title is wrapped to
+# lines of at most 60 characters and the axis labels sit closer to the axes than by default.
+plot_pull_summary <- function(pull, iz, method, main, ylab="pull") {
+  if(length(pull) == 0L) return(invisible(NULL))
+  izs <- sort(unique(iz))
+  methods <- unique(as.character(method))
+  colset <- rainbow(length(izs))
+  pchset <- rep(c(20, 1, 2, 5, 0, 6), length.out=length(methods))
+  oldpar <- par(mgp=c(2, 0.7, 0))  ## axis title, tick labels, axis line (default c(3, 1, 0))
+  on.exit(par(oldpar))
+  plot(x=seq_along(pull), y=pull, col=colset[match(iz, izs)], pch=pchset[match(as.character(method), methods)],
+       ylim=range(-2.5, 2.5, pull[is.finite(pull)]), xlab="index (in the order of the result table)", ylab=ylab,
+       main=paste(strwrap(main, width=60), collapse="\n"), cex.main=1)
+  abline(h=c(-2, -1, 0, 1, 2), lty=c(2, 3, 1, 3, 2), col="gray40")
+  legend("topright", legend=c(paste("iz", izs), methods), cex=0.8,
+         col=c(colset, rep("black", length(methods))), pch=c(rep(15, length(izs)), pchset))
 }
 
 ## ---------------------------------------------------------------------------

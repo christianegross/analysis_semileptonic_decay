@@ -1,10 +1,9 @@
-library("hadron")
-
-library("optparse")
-
-## common helper functions (analysis_helpers.R, in the same folder as this script)
+## common helper functions (analysis_helpers.R, in the same folder as this script); sourced first,
+## because it loads hadron from HADRON_LIB before any other package can load another hadron version
 scriptfile <- sub("^--file=", "", grep("^--file=", commandArgs(trailingOnly=FALSE), value=TRUE))
 source(file.path(if(length(scriptfile) == 1L) dirname(normalizePath(scriptfile)) else ".", "analysis_helpers.R"))
+
+library("optparse")
 
 ## Finite-volume study as in arXiv:2504.06063, Sec. VIII.A (Figs. 11, 12, eqs. (92), (96)):
 ## the HLT results on B48, B64 and B96 (same lattice spacing a_B) are interpolated linearly and
@@ -64,6 +63,11 @@ ilargest <- which.max(Lfm)  ## B96, reference for Delta_L
 ## With the spacings above, 80*a_C = 5.455, 96*a_D = 5.458 and 112*a_E = 5.479 fm.
 Lstar <- 5.5
 
+## relative differences of sigma [GeV] between the volumes: above SIGMA_STOP the run stops,
+## above SIGMA_WARN a warning is given (the heavy masses a*M of the volumes differ slightly)
+SIGMA_STOP <- 1e-3
+SIGMA_WARN <- 1e-5
+
 ## ---------------------------------------------------------------------------
 ## helpers
 ## ---------------------------------------------------------------------------
@@ -100,11 +104,11 @@ getrow <- function(tab, iz, ieps, ens) {
 ## ---------------------------------------------------------------------------
 
 for(ens in ensembles) {
-  for(f in c(infile(ens, ".csv"), infile(ens, sprintf("_boots_err_%s.RDS", opt$error)))) {
-    if(!file.exists(f)) stop("result file cannot be read: ", f)
-  }
+  f <- infile(ens, sprintf("_boots_err_%s.RDS", opt$error))
+  if(!file.exists(f)) stop("result file cannot be read: ", f)
 }
-tables <- lapply(ensembles, function(ens) read.table(infile(ens, ".csv"), header=T))
+## mean values from the table that belongs to the error string (or to the error string without its last part)
+tables <- lapply(ensembles, function(ens) read.table(meantable_file(infile(ens, ""), opt$error), header=T))
 data <- lapply(ensembles, function(ens) readRDS(infile(ens, sprintf("_boots_err_%s.RDS", opt$error))))
 names(tables) <- names(data) <- ensembles
 
@@ -117,7 +121,7 @@ if(dims[1, 1] < zmax + 1) stop(sprintf("bootstrap arrays have %d iz entries, mod
 nsigma <- dims[2, 1]
 nboot <- dims[3, 1]
 
-## sigma grid: same ieps set for every iz and every volume, and the same sigma in GeV
+## sigma grid: same ieps set for every iz and every volume, and the same sigma in GeV within SIGMA_STOP
 ## (eps is sigma/M and mass is a*M, so sigma[GeV] = eps * mass / a[fm] * hbarc)
 sigmagrid <- array(NA, dim=c(zmax+1, nsigma))
 for(iz in 0:zmax) {
@@ -134,8 +138,15 @@ for(iz in 0:zmax) {
   }
   for(ieps in 0:(nsigma-1)) {
     sig <- sapply(ensembles, function(ens) { r <- getrow(tables[[ens]], iz, ieps, ens); r$eps * r$mass / afmB * hbarc })
-    if(max(abs(sig - sig[1])) > 1e-4 * abs(sig[1])) {
-      stop(sprintf("iz %d ieps %d: sigma differs between volumes: %s GeV", iz, ieps, paste(format(sig, digits=8), collapse=", ")))
+    reldiff <- max(abs(sig - sig[1])) / abs(sig[1])
+    sigtext <- paste(format(sig, digits=8), collapse=", ")
+    if(reldiff > SIGMA_STOP) {
+      stop(sprintf("iz %d ieps %d: sigma differs between volumes by %.2g (relative, limit %g): %s GeV",
+                   iz, ieps, reldiff, SIGMA_STOP, sigtext))
+    }
+    if(reldiff > SIGMA_WARN) {
+      warning(sprintf("iz %d ieps %d: sigma differs between volumes by %.2g (relative): %s GeV",
+                      iz, ieps, reldiff, sigtext), call.=FALSE)
     }
     sigmagrid[iz+1, ieps+1] <- mean(sig)
   }
@@ -166,6 +177,7 @@ for(iz in 0:zmax) {
     rows <- lapply(ensembles, function(ens) getrow(tables[[ens]], iz, ieps, ens))
     y <- sapply(rows, function(r) r$rho)
     boots <- sapply(data, function(d) d[iz+1, ieps+1, ])   ## nboot x 3, volumes are independent
+    check_boot_mean(y, boots, sprintf("%s, iz %d, ieps %d (%s)", opt$momentum, iz, ieps, paste(ensembles, collapse=", ")))
     dy <- apply(boots, 2, sd, na.rm=TRUE)
     sigma <- sigmagrid[iz+1, ieps+1]
     if(any(!is.finite(y)) || any(!is.finite(dy))) {
@@ -220,13 +232,21 @@ for(iz in 0:zmax) {
     Lgrid <- seq(min(Lfm) - 0.2, max(Lfm) + 0.2, length.out=100)
     quadcurve <- lagrange3(Lfm, y, Lgrid)
     quadband <- apply(apply(boots, 1, function(b) lagrange3(Lfm, b, Lgrid)), 1, sd, na.rm=TRUE)
-    ylim <- range(y - dy, y + dy, rholin + c(-1, 1)*dtot, quadcurve - quadband, quadcurve + quadband)
+    ## linear fit with bootstrap band, computed directly from the fit parameters (plot() on a
+    ## bootstrapfit passes rep twice to plotwitherror with the installed hadron version)
+    lincurve <- fitlin$t0[1] + (Lgrid - Lstar)*fitlin$t0[2]
+    linband <- apply(fitlin$t[, 1:2, drop=FALSE], 1, function(p) p[1] + (Lgrid - Lstar)*p[2])
+    linband <- apply(linband, 1, sd, na.rm=TRUE)
+    ylim <- range(y - dy, y + dy, rholin + c(-1, 1)*dtot, quadcurve - quadband, quadcurve + quadband,
+                  lincurve - linband, lincurve + linband, na.rm=TRUE)
     plotwitherror(x=Lfm, y=y, dy=dy, xlim=range(Lgrid), ylim=ylim, xlab="L [fm]", ylab=modefolder, pch=1,
                   main=sprintf("%s %s m%d %s iz %d sigma %.4f GeV", opt$mode, opt$kernel, opt$bmass, opt$momentum, iz, sigma))
     polygon(x=c(Lgrid, rev(Lgrid)), y=c(quadcurve - quadband, rev(quadcurve + quadband)),
             col=rgb(0, 0, 1, alpha=0.15), border=NA)
     lines(Lgrid, quadcurve, col="blue")
-    plot(fitlin, rep=TRUE, plot.range=range(Lgrid), col="black", col.line="black", col.band="black", opacity.band=0.2)
+    polygon(x=c(Lgrid, rev(Lgrid)), y=c(lincurve - linband, rev(lincurve + linband)),
+            col=rgb(0, 0, 0, alpha=0.2), border=NA)
+    lines(Lgrid, lincurve, col="black")
     abline(v=Lstar, lty=2, col="gray40")
     plotwitherror(x=Lstar, y=rholin, dy=dtot, col="red", pch=20, rep=TRUE, cex=1.5)       ## with Delta_L
     plotwitherror(x=Lstar, y=rholin, dy=drhoLstar, col="darkred", pch=20, rep=TRUE, lwd=3) ## without Delta_L
@@ -239,14 +259,10 @@ for(iz in 0:zmax) {
   }
 }
 
-## summary page as Fig. 12: P_FSE for all sigma and iz
+## summary page as Fig. 12: P_FSE for all sigma and iz (plot_pull_summary in analysis_helpers.R)
 if(!is.null(restable)) {
-  cols <- rainbow(zmax + 1)
-  plot(x=seq_len(nrow(restable)), y=restable$pullFSE, col=cols[restable$iz + 1], pch=20,
-       ylim=range(-2.5, 2.5, restable$pullFSE, na.rm=TRUE), xlab="index (iz, sigma)", ylab="P_FSE",
-       main=sprintf("%s %s m%d %s %s: (rho(L*) - rho(B96)) / drho(L*)", opt$mode, opt$kernel, opt$bmass, opt$momentum, opt$error))
-  abline(h=c(-2, -1, 0, 1, 2), lty=c(2, 3, 1, 3, 2), col="gray40")
-  legend("topright", legend=paste("iz", 0:zmax), col=cols, pch=20)
+  plot_pull_summary(restable$pullFSE, restable$iz, rep("P_FSE", nrow(restable)), ylab="P_FSE",
+                    main=sprintf("%s %s m%d %s %s: (rho(L*) - rho(B96)) / drho(L*)", opt$mode, opt$kernel, opt$bmass, opt$momentum, opt$error))
 }
 invisible(dev.off())
 
@@ -264,8 +280,8 @@ saveRDS(list(deltaL=deltaL, sigma=sigmagrid, Lstar=Lstar), paste0(outbase, "_del
 ## as ensemble <outensemble>: -e <error> without and -e <error>_FV with the finite-volume systematic
 saveRDS(bootsLstar, infile(opt$outensemble, sprintf("_boots_err_%s.RDS", opt$error)))
 saveRDS(bootsLstar_FV, infile(opt$outensemble, sprintf("_boots_err_%s_FV.RDS", opt$error)))
-## the mean-value table is read by the later scripts independently of --error, so the common file is
-## written from the stat run only; each run also keeps its own copy with the error tag
+## mean-value table with the error tag; the later scripts pick it with meantable_file (for -e <error>_FV
+## they fall back to _<error>.csv, the FV noise has zero mean); the untagged file is written from the stat run only
 write.table(restable, infile(opt$outensemble, sprintf("_%s.csv", opt$error)), row.names=FALSE)
 if(opt$error == "stat") write.table(restable, infile(opt$outensemble, ".csv"), row.names=FALSE)
 

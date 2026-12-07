@@ -1,11 +1,10 @@
-library("hadron")
+## common helper functions (analysis_helpers.R, in the same folder as this script); sourced first,
+## because it loads hadron from HADRON_LIB before any other package can load another hadron version
+scriptfile <- sub("^--file=", "", grep("^--file=", commandArgs(trailingOnly=FALSE), value=TRUE))
+source(file.path(if(length(scriptfile) == 1L) dirname(normalizePath(scriptfile)) else ".", "analysis_helpers.R"))
 
 library("optparse")
 library("christianesfunctions")
-
-## common helper functions (analysis_helpers.R, in the same folder as this script)
-scriptfile <- sub("^--file=", "", grep("^--file=", commandArgs(trailingOnly=FALSE), value=TRUE))
-source(file.path(if(length(scriptfile) == 1L) dirname(normalizePath(scriptfile)) else ".", "analysis_helpers.R"))
 
 
 if (TRUE) {
@@ -35,6 +34,8 @@ if (TRUE) {
 }
 
 
+## an error tag with FV (finite-volume error) is only valid together with --fse
+check_error_fse(opt$error, opt$fse)
 ms <- mode_settings(opt$mode)
 modefolder <- ms$modefolder
 zmax <- ms$zmax
@@ -75,6 +76,8 @@ for(theta in thetas) {
   daterf <- readRDS(clname("erf", paste0(cl$type, ".RDS")))
   meanerf <- unlist(sapply(daterf, getElement, name="mean"))
   booterf <- sapply(daterf, getElement, name="boot")
+  check_boot_mean(meansigmoid, bootsigmoid, sprintf("continuum limit sigmoid, theta %s", theta))
+  check_boot_mean(meanerf, booterf, sprintf("continuum limit erf, theta %s", theta))
 
   ## allocate result arrays (iz, theta, boot) once the number of bootstrap samples is known
   if(theta == thetas[1]) {
@@ -179,6 +182,9 @@ for(theta in thetas) {
   }
 
 }
+## summary page: pull factors of all results (as the P_FSE page of finitevolume_modular.R)
+plot_pull_summary(res$pull, res$iz, res$kernel,
+                  main=sprintf("%s CSI sigma limit m%d %s: pull of sigma -> 0 vs smallest sigma", opt$mode, opt$bmass, errstring))
 dev.off()
 
 saveRDS(bootssigmoid, file=sprintf("%s/%s_CSI_sigma_%s_m%d_%s.RDS", opt$plotfolder, opt$mode, "sigmoid", opt$bmass, errstring))

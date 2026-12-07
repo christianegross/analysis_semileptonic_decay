@@ -1,10 +1,10 @@
-library("hadron")
-library("optparse")
-library("christianesfunctions")
-
-## common helper functions (analysis_helpers.R, in the same folder as this script)
+## common helper functions (analysis_helpers.R, in the same folder as this script); sourced first,
+## because it loads hadron from HADRON_LIB before any other package can load another hadron version
 scriptfile <- sub("^--file=", "", grep("^--file=", commandArgs(trailingOnly=FALSE), value=TRUE))
 source(file.path(if(length(scriptfile) == 1L) dirname(normalizePath(scriptfile)) else ".", "analysis_helpers.R"))
+
+library("optparse")
+library("christianesfunctions")
 
 
 if (TRUE) {
@@ -155,6 +155,11 @@ boots <- chosenDGarray(basepath=opt$folder, tablechosen=chosendatafile, kernel=o
 saveRDS(boots, file=paste0(opt$basename, "_boots_err_stat.RDS"))
 boots_sys <- addsyshltDGarray(boots, chosendatafile)
 saveRDS(boots_sys, file=paste0(opt$basename, "_boots_err_stat_HLT.RDS"))
+## mean-value tables per error string next to the bootstrap files (read by the analysis scripts via meantable_file);
+## the HLT systematic only widens the samples, so both hold the same central values, which the readers check
+## against the bootstrap means (check_boot_mean)
+write.table(res, paste0(opt$basename, "_stat.csv"), row.names=F)
+write.table(res, paste0(opt$basename, "_stat_HLT.csv"), row.names=F)
 
 
 

@@ -1,10 +1,9 @@
-library("hadron")
-
-library("optparse")
-
-## common helper functions (analysis_helpers.R, in the same folder as this script)
+## common helper functions (analysis_helpers.R, in the same folder as this script); sourced first,
+## because it loads hadron from HADRON_LIB before any other package can load another hadron version
 scriptfile <- sub("^--file=", "", grep("^--file=", commandArgs(trailingOnly=FALSE), value=TRUE))
 source(file.path(if(length(scriptfile) == 1L) dirname(normalizePath(scriptfile)) else ".", "analysis_helpers.R"))
+
+library("optparse")
 
 
 if (TRUE) {
@@ -39,6 +38,8 @@ if (TRUE) {
 stopifnot(opt$nspacings %in% c(3, 4))
 nspacings <- opt$nspacings
 
+## an error tag with FV (finite-volume error) is only valid together with --fse
+check_error_fse(opt$error, opt$fse)
 ms <- mode_settings(opt$mode)
 modefolder <- ms$modefolder
 zmax <- ms$zmax
@@ -56,7 +57,8 @@ nsptag <- paste0("nsp", nspacings)  ## number of lattice spacings, part of all o
 ## input tables come from the HLT step and keep its column names eps (= sigma/M) and ieps (= isigma)
 ## read bootstrap samples (iz, isigma, boot) and mean-value tables, ordered coarse -> fine
 data <- lapply(ensembles, function(ens) readRDS(sprintf("%s/%s/%s/%s/%s_m%d_%s_ik0_boots_err_%s.RDS", opt$folder, ens, opt$momentum, opt$subfolder, chosenstem, opt$bmass, opt$momentum, opt$error)))
-tables <- lapply(ensembles, function(ens) read.table(sprintf("%s/%s/%s/%s/%s_m%d_%s_ik0.csv", opt$folder, ens, opt$momentum, opt$subfolder, chosenstem, opt$bmass, opt$momentum), header=T))
+## mean values from the table that belongs to the error string (or to the error string without its last part)
+tables <- lapply(ensembles, function(ens) read.table(meantable_file(sprintf("%s/%s/%s/%s/%s_m%d_%s_ik0", opt$folder, ens, opt$momentum, opt$subfolder, chosenstem, opt$bmass, opt$momentum), opt$error), header=T))
 nsigma <- dim(data[[1]])[2]
 nboot <- dim(data[[1]])[3]
 for(d in data) {
@@ -82,6 +84,7 @@ for(iz in 0:zmax) {
     sigma <- mean(sigmas)
     boots <- array(c(sapply(data, function(d) d[iz+1, isigma+1, ]), afmbootsamples), dim=c(nboot, 2*nspacings))
     y <- sapply(tables, function(tab) tab$rho[tab$iz==iz & tab$ieps==isigma])
+    check_boot_mean(y, boots[, 1:nspacings], sprintf("%s, iz %d, isigma %d (%s)", opt$momentum, iz, isigma, paste(ensembles, collapse=", ")))
     dy <- apply(boots[, 1:nspacings], 2, sd, na.rm=TRUE)
 
     ## fits entering the AIC average and the separate three-coarsest linear fit
@@ -101,6 +104,9 @@ for(iz in 0:zmax) {
     restable <- rbind(restable, data.frame(iz=iz, isigma=isigma, sigma=sigma, out$rows))
   }
 }
+## summary page: pull factors of all results (as the P_FSE page of finitevolume_modular.R)
+plot_pull_summary(restable$pull, restable$iz, restable$extrapolation,
+                  main=sprintf("%s CSI contlimit %s m%d %s %s %s: pull of the extrapolation vs finest spacing", opt$mode, opt$kernel, opt$bmass, opt$momentum, opt$error, nsptag))
 dev.off()
 
 outname <- function(suffix) sprintf("%s/%s_CSI_contlimit_%s_m%d_%s_%s_%s_%s", opt$plotfolder, opt$mode, opt$kernel, opt$bmass, opt$momentum, opt$error, nsptag, suffix)

@@ -1,11 +1,10 @@
-library("hadron")
+## common helper functions (analysis_helpers.R, in the same folder as this script); sourced first,
+## because it loads hadron from HADRON_LIB before any other package can load another hadron version
+scriptfile <- sub("^--file=", "", grep("^--file=", commandArgs(trailingOnly=FALSE), value=TRUE))
+source(file.path(if(length(scriptfile) == 1L) dirname(normalizePath(scriptfile)) else ".", "analysis_helpers.R"))
 
 library("optparse")
 library("christianesfunctions")
-
-## common helper functions (analysis_helpers.R, in the same folder as this script)
-scriptfile <- sub("^--file=", "", grep("^--file=", commandArgs(trailingOnly=FALSE), value=TRUE))
-source(file.path(if(length(scriptfile) == 1L) dirname(normalizePath(scriptfile)) else ".", "analysis_helpers.R"))
 
 
 if (TRUE) {
@@ -35,6 +34,8 @@ if (TRUE) {
 }
 
 
+## an error tag with FV (finite-volume error) is only valid together with --fse
+check_error_fse(opt$error, opt$fse)
 ms <- mode_settings(opt$mode)
 modefolder <- ms$modefolder
 zmax <- ms$zmax
@@ -62,9 +63,9 @@ pdf(sprintf("%s/%s_SCI_sigma_m%d_%s_smear.pdf", outfolder, opt$mode, opt$bmass, 
 for(theta in thetas) {
   ## HLT results of one kernel: <folder>/th<theta>/<subfolder>/<modeprefix>chosen_<kernel>_BJnu_m<mass>_th<theta>_ik0<suffix>
   infile <- function(kernel, suffix) sprintf("%s/th%s/%s/%s_m%d_th%s_ik0%s", opt$folder, as.character(theta), opt$subfolder, chosen_stem(opt$mode, kernel), opt$bmass, as.character(theta), suffix)
-  if(!file.exists(infile("sigmoid", ".csv"))) stop(paste("result table cannot be read:", infile("sigmoid", ".csv")))
-  tablesigmoid <- read.table(infile("sigmoid", ".csv"), header=T)
-  tableerf <- read.table(infile("erf", ".csv"), header=T)
+  ## mean values from the table that belongs to the error string (or to the error string without its last part)
+  tablesigmoid <- read.table(meantable_file(infile("sigmoid", ""), errstring), header=T)
+  tableerf <- read.table(meantable_file(infile("erf", ""), errstring), header=T)
   ## rows in the order of the bootstrap arrays (iz, ieps), so that x, y and the samples belong together
   tablesigmoid <- tablesigmoid[order(tablesigmoid$iz, tablesigmoid$ieps), ]
   tableerf <- tableerf[order(tableerf$iz, tableerf$ieps), ]
@@ -100,6 +101,8 @@ for(theta in thetas) {
        !identical(as.numeric(tableerf$ieps[tableerf$iz==iz]), as.numeric(seq_len(ncol(bserf))-1))) {
       stop(sprintf("theta %s iz %d: ieps of the tables do not match the sigma entries of the bootstrap arrays", theta, iz))
     }
+    check_boot_mean(tablesigmoid$rho[tablesigmoid$iz==iz], bssigmoid, sprintf("%s sigmoid, theta %s, iz %d", opt$ensemble, theta, iz))
+    check_boot_mean(tableerf$rho[tableerf$iz==iz], bserf, sprintf("%s erf, theta %s, iz %d", opt$ensemble, theta, iz))
 
     fitsigmoid <- bootstrap.nlsfit(fn=fitfn, par.guess=c(1, 1, 1), y=tablesigmoid$rho[tablesigmoid$iz==iz], x=xsigmoid, bsamples=bssigmoid, success.infos = 1:4, na.rm=T)
     fiterf <- bootstrap.nlsfit(fn=fitfn, par.guess=c(1, 1, 1), y=tableerf$rho[tableerf$iz==iz], x=xerf, bsamples=bserf, success.infos = 1:4, na.rm=T)
@@ -180,6 +183,9 @@ for(theta in thetas) {
   }
 
 }
+## summary page: pull factors of all results (as the P_FSE page of finitevolume_modular.R)
+plot_pull_summary(res$pull, res$iz, res$kernel,
+                  main=sprintf("%s SCI sigma limit %s m%d %s: pull of sigma -> 0 vs smallest sigma", opt$mode, opt$ensemble, opt$bmass, errstring))
 dev.off()
 
 saveRDS(bootssigmoid, file=sprintf("%s/%s_SCI_sigma_%s_m%d_%s.RDS", outfolder, opt$mode, "sigmoid", opt$bmass, errstring))
