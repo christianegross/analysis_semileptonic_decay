@@ -273,9 +273,8 @@ Unchanged: `plot_rfacts_chosen.R`, `split_combined_rfact_tables.R` (HLT layout k
     central values), so means and samples are always read from files of the same tag.
   - `check_boot_mean` now also stops on non-finite central values or bootstrap means. Before, NA passed silently
     because `which()` drops NA (`colMeans(..., na.rm=TRUE)` of an all-NA column is NaN).
-- Still open: `addsyshltDGarray` not inspected; the 1 % criterion is relative to the central value (spurious stops
-  for ρ ≈ 0, too loose for precise data; an absolute criterion in units of the error would be better); old
-  implementations not checked.
+  - The tolerance is now in units of the bootstrap error instead of relative to the central value (R11).
+- Still open: `addsyshltDGarray` not inspected; old implementations not checked.
 
 ### 14.2 Issues found and fixed
 
@@ -291,6 +290,7 @@ Unchanged: `plot_rfacts_chosen.R`, `split_combined_rfact_tables.R` (HLT layout k
 | R8 | σ fit files named `..._sigma_sigmoid_...` contained all fits; integral `_all.RDS` bundled three rules. | Misleading names. | `..._sigmafits_..._th<θ>_iz<iz>_err_<tag>.RDS`; one file per integration rule. |
 | R9 | `-w` meant AIC weights in `sigma_CSI` but the rule pair of the integration systematic in `integral_CSI`; external runs of `integral_CSI` overwrote the normal output. | Wrong file passed silently (fractional indices). | `integral_CSI` uses `-x/--sysindexlist`; external choices get `-ext` tokens (`saic-ext`, `iavg-ext`). |
 | R10 | `THETAS` and the hard-coded 11 grid points of the integral scripts can diverge. | 5 momenta would be silently recycled into 10 columns. | Warning in `omega2_grid` if `THETAS` has ≠ 10 different values (hard-coded `11` still there, see 14.4). |
+| R11 | `check_boot_mean` compared central value and bootstrap mean relative to the central value (1 %). | Spurious stops for values compatible with zero; far too loose for precise values (1 % can be many errors). | Stops if \|bootstrap mean − central value\| > max(`MEANTOL`, `MEANTOL_NSIGMA`/√nboot) bootstrap standard deviations (0.1 and 5; 0.158 sd at the default nboot = 1000, 0.35 sd at 200), plus rounding (√ε relative); also stops on a non-finite bootstrap error. The bootstrap mean scatters around the central value by ≈ sd/√nboot, so a fixed 0.1 sd would stop by chance in ≈ 0.05 % of the checks at nboot = 1000 (a few per full run) and in 15 % at nboot = 200; with the nboot term chance stops are at the 5σ level (none in 3000 simulated checks). One warning per call lists all values with a difference above max(`MEANWARN`, `MEANWARN_NSIGMA`/√nboot) sd (0.1 and 3; 0.1 sd at nboot = 1000, 0.21 sd at 200) as a sign of bootstrap bias; by chance alone this happens in ≈ 0.1–0.3 % of the checks (simulated for nboot = 200, 500, 1000). A fixed 0.05 sd was tried first and rejected: it warned by chance in 11 % of the checks at nboot = 1000. The σ-matching tolerances (O6) are unchanged. |
 
 ### 14.3 File-name scheme (clean break, rerun everything after the HLT step)
 
@@ -405,6 +405,7 @@ read contains rows of another method (e.g. a wrongly copied or renamed file).
 | `finitevolume_modular.R` | `outbase` | `fvname()` |
 | `addFV_modular.R` | Δ_L path built inline | `fvname()` |
 | `sigma_modular_SCI/CSI.R` | `newarray()` and 8 arrays `boots<method>[_sys]` | lists `boots`, `bootssys` indexed by method |
+| `sigma_modular_SCI.R` | `res <- data.frame(ensemble=c(), mass=c(), ...)` | `ensemble=c()` removed: `data.frame()` drops `NULL` arguments, so `res` started with 0 columns either way and never had an `ensemble` column (the rows added by `rbind` have none); the written tables are unchanged |
 | `integral_modular_CSI.R` | `weightlist`, `externalweights` | `sysindexlist`, `externalsysindex` |
 
 **Output files no longer written**

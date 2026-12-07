@@ -190,23 +190,49 @@ sysnoise <- function(n, sd, labels) {
 ## consistency of mean values and bootstrap samples
 ## ---------------------------------------------------------------------------
 
-## largest allowed relative difference between a central value and the mean of its bootstrap samples
-MEANTOL <- 0.01
+## largest allowed difference between a central value and the mean of its bootstrap samples, in units of the
+## bootstrap standard deviation of that value: max(MEANTOL, MEANTOL_NSIGMA/sqrt(nboot)). The bootstrap mean scatters
+## around the central value by about sd/sqrt(nboot), so the second term keeps chance stops at the 5-sigma level of
+## that scatter (0.16 sd for nboot = 1000, 0.35 sd for nboot = 200); MEANTOL is the minimum for large nboot.
+MEANTOL <- 0.1
+MEANTOL_NSIGMA <- 5
+## above max(MEANWARN, MEANWARN_NSIGMA/sqrt(nboot)) bootstrap standard deviations (0.1 sd for nboot = 1000) a warning
+## is given, below the stop threshold; the second term keeps chance warnings at the 3-sigma level of the scatter
+MEANWARN <- 0.1
+MEANWARN_NSIGMA <- 3
 
-# Stops if a central value or the mean of its bootstrap samples (one column per value) is not finite, or if
-# they differ by more than MEANTOL relative to the central value, i.e. if a mean table and a bootstrap file
-# do not belong together; single missing samples are allowed (na.rm).
-check_boot_mean <- function(mean, boots, label, tol=MEANTOL) {
-  bootmean <- if(is.null(dim(boots))) mean(boots, na.rm=TRUE) else colMeans(boots, na.rm=TRUE)
+# Stops if a central value, the mean or the standard deviation of its bootstrap samples (one column per value) is
+# not finite, or if central value and bootstrap mean differ by more than tol bootstrap standard deviations (default
+# from MEANTOL, MEANTOL_NSIGMA and the number of samples), i.e. if a mean table and a bootstrap file do not belong
+# together; single missing samples are allowed (na.rm). Values with zero spread pass if they agree up to rounding.
+# Gives one warning listing all values whose bootstrap mean differs by more than warn errors (bootstrap bias; default
+# from MEANWARN, MEANWARN_NSIGMA and the number of samples).
+check_boot_mean <- function(mean, boots, label, tol=NULL, warn=NULL) {
+  boots <- as.matrix(boots)   ## a single value given as a vector of samples becomes one column
+  if(is.null(tol)) tol <- max(MEANTOL, MEANTOL_NSIGMA/sqrt(nrow(boots)))
+  if(is.null(warn)) warn <- max(MEANWARN, MEANWARN_NSIGMA/sqrt(nrow(boots)))
+  bootmean <- colMeans(boots, na.rm=TRUE)
+  bootsd <- apply(boots, 2, sd, na.rm=TRUE)
   stopifnot(length(bootmean) == length(mean))
-  nonfinite <- which(!is.finite(mean) | !is.finite(bootmean))
+  nonfinite <- which(!is.finite(mean) | !is.finite(bootmean) | !is.finite(bootsd))
   if(length(nonfinite) > 0L) {
-    stop(sprintf("%s: non-finite central value or bootstrap mean for value(s) %s", label, paste(nonfinite, collapse=", ")))
+    stop(sprintf("%s: non-finite central value, bootstrap mean or bootstrap error for value(s) %s", label,
+                 paste(nonfinite, collapse=", ")))
   }
-  bad <- which(abs(bootmean - mean) > tol*abs(mean))
+  diff <- abs(bootmean - mean)
+  bad <- which(diff > tol*bootsd + sqrt(.Machine$double.eps)*pmax(abs(mean), abs(bootmean)))
   if(length(bad) > 0L) {
-    stop(sprintf("%s: central value and mean of the bootstrap samples differ by more than %g%%:\n%s", label, 100*tol,
-                 paste(sprintf("  value %d: central %.6g, bootstrap mean %.6g", bad, mean[bad], bootmean[bad]), collapse="\n")))
+    stop(sprintf("%s: central value and mean of the bootstrap samples differ by more than %.3g bootstrap errors:\n%s", label, tol,
+                 paste(sprintf("  value %d: central %.6g, bootstrap mean %.6g, bootstrap error %.3g (difference %.2g errors)",
+                               bad, mean[bad], bootmean[bad], bootsd[bad], diff[bad]/bootsd[bad]), collapse="\n")))
+  }
+  ## bootstrap bias above warn errors: one warning per call listing all such values
+  warnidx <- which(diff > warn*bootsd + sqrt(.Machine$double.eps)*pmax(abs(mean), abs(bootmean)))
+  if(length(warnidx) > 0L) {
+    warning(sprintf("%s: bootstrap mean differs from the central value by more than %.3g bootstrap errors:\n%s", label, warn,
+                    paste(sprintf("  value %d: central %.6g, bootstrap mean %.6g, bootstrap error %.3g (difference %.2g errors)",
+                                  warnidx, mean[warnidx], bootmean[warnidx], bootsd[warnidx], diff[warnidx]/bootsd[warnidx]),
+                          collapse="\n")), call.=FALSE)
   }
   invisible(TRUE)
 }
