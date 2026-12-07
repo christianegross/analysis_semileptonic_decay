@@ -26,6 +26,90 @@ chosen_stem <- function(mode, kernel) {
 }
 
 ## ---------------------------------------------------------------------------
+## file names: error tags and method choices
+## ---------------------------------------------------------------------------
+## Result files after the HLT step are named
+##   <mode>_<chain>_<step>_<choices>_m<bmass>[_<extra>]_err_<errtag>.<RDS|csv|pdf>
+## errtag: the errors contained in the bootstrap samples, stat followed by any of HLT (HLT systematic),
+##   FV (finite volume), sig (sigma -> 0 limit), cont (continuum limit), int (integration rules), always in
+##   this order, so that the same tag means the same error budget in the SCI, SIC and CSI chains.
+## choices: one token per analysis step in chain order: k<kernel> (HLT kernel), s<method> (sigma -> 0 result:
+##   ssigmoid, serf, scomb, saic), c<extrapolation> (caic4, caic3, clin3), i<rule> (ispline, itrap, isimpson, iavg);
+##   "-ext" is attached when externally given weights or rule choices were used (e.g. saic-ext).
+## Every step reads exactly the file of its -e tag and writes its results twice: under the input tag and under
+## the input tag plus its own systematic (mean-value tables are identical in both).
+## The HLT files keep their layout <stem>_m<m>_<th>_ik0_boots_err_<errtag>.RDS and <stem>_m<m>_<th>_ik0_<errtag>.csv.
+
+## components of the error tag in canonical order; stat is always the first one
+ERRCOMPONENTS <- c("stat", "HLT", "FV", "sig", "cont", "int")
+
+# Checks that an error tag is stat followed by known components in canonical order, and that it
+# only contains components in `allowed` (those the upstream steps of this script can provide).
+check_errtag <- function(tag, allowed=ERRCOMPONENTS) {
+  parts <- strsplit(tag, "_")[[1]]
+  if(length(parts) == 0L || parts[1] != "stat" || anyDuplicated(parts) || !all(parts %in% ERRCOMPONENTS) ||
+     is.unsorted(match(parts, ERRCOMPONENTS))) {
+    stop("invalid error tag '", tag, "': use stat followed by any of ", paste(ERRCOMPONENTS[-1], collapse=", "),
+         " in this order", call.=FALSE)
+  }
+  bad <- setdiff(parts, allowed)
+  if(length(bad) > 0L) {
+    stop("error tag '", tag, "' contains ", paste(bad, collapse=", "), ", which no earlier step of this script provides",
+         call.=FALSE)
+  }
+  invisible(parts)
+}
+
+# Returns the error tag with component comp added at its canonical place,
+# e.g. add_errcomp("stat_HLT_cont", "sig") gives "stat_HLT_sig_cont".
+add_errcomp <- function(tag, comp) {
+  parts <- union(strsplit(tag, "_")[[1]], comp)
+  paste(parts[order(match(parts, ERRCOMPONENTS))], collapse="_")
+}
+
+# Builds <folder>/<mode>_<chain>_<step>_<choices>_m<bmass>[_<extra>]_err_<tag>.<ext>; choices are the method
+# tokens of all steps so far in chain order, extra holds e.g. the momentum or iz/isigma indices of fit files.
+result_name <- function(folder, mode, chain, step, choices, bmass, tag, ext, extra=NULL) {
+  file.path(folder, paste0(paste(c(mode, chain, step, choices, paste0("m", bmass), extra, "err", tag), collapse="_"),
+                           ".", ext))
+}
+
+# Mean-value table <base>_<tag>.csv of HLT results (written for stat and stat_HLT by plot_rfacts_chosen.R
+# and for the _FV tags by finitevolume_modular.R and addFV_modular.R); stops if it does not exist.
+hlt_meantable <- function(base, tag) {
+  f <- paste0(base, "_", tag, ".csv")
+  if(!file.exists(f)) stop("mean-value table cannot be read: ", f, call.=FALSE)
+  f
+}
+
+# Reads a result file written with result_name: RDS files with readRDS, csv tables with read.table(header=TRUE);
+# stops with the file name if it does not exist.
+read_result <- function(f) {
+  if(!file.exists(f)) stop("result file cannot be read: ", f, call.=FALSE)
+  if(grepl("\\.RDS$", f)) readRDS(f) else read.table(f, header=TRUE)
+}
+
+## methods of the sigma -> 0 limit, in the order of the fits (single kernels, combined fit, AIC average)
+SIGMAMETHODS <- c("sigmoid", "erf", "comb", "aic")
+## integration rules: tokens and type names in the order of the samples returned by integrate_spectrum
+INTTOKENS <- c("ispline", "itrap", "isimpson", "iavg")
+INTTYPES <- c("spline", "trapezoidal", "simpson", "average")
+
+# Returns the file-name token of a continuum-limit choice (aic4/aic3: AIC average with 4/3 spacings,
+# lin3: linear fit through the 3 coarsest spacings); stops for any other choice.
+contlim_token <- function(choice) {
+  if(!(choice %in% c("aic4", "aic3", "lin3"))) stop("--contlim must be one of aic4, aic3, lin3", call.=FALSE)
+  paste0("c", choice)
+}
+
+# Returns the file-name token of an integration rule given as spline, trap, simpson or avg;
+# stops for any other rule.
+integral_token <- function(rule) {
+  if(!(rule %in% c("spline", "trap", "simpson", "avg"))) stop("--integraltype must be one of spline, trap, simpson, avg", call.=FALSE)
+  paste0("i", rule)
+}
+
+## ---------------------------------------------------------------------------
 ## lattice spacings and ensembles
 ## ---------------------------------------------------------------------------
 
@@ -37,14 +121,23 @@ dafmall <- c(1.1, 1.4, 0.9, 1.1)*1e-4
 afmtable <- c(cB211.07.48=0.07948, cB211.07.64=0.07948, cB211.07.96=0.07948, cB211.07.Lstar=0.07948,
               cC211.06.80=0.06819, cD211.054.96=0.05685, cE211.044.112=0.04892)
 
+# Bootstrap samples of a^2 [fm^2] of the nspacings coarsest spacings: always drawn for all four spacings
+# and then cut, so that B, C, D get the same samples in runs with 3 and with 4 spacings.
+afm2_bootsamples <- function(nboot, nspacings) {
+  parametric.bootstrap(nboot, afmall, dafmall, 1234)[, 1:nspacings, drop=FALSE]^2
+}
+
 ## momenta th of the analysis: |q|/M = th/10 * omega_max
 THETAS <- c(1, 2, 3, 4, 5, 6, 7, 8, 9, 9.5)
 
 # Returns the value of column col in the single row of tab selected by the logical vector sel; stops if
-# there is not exactly one such row, so that missing or duplicated table entries are caught.
-pick_one <- function(tab, sel, col) {
+# there is not exactly one such row, so that missing or duplicated table entries are caught (label names the place).
+pick_one <- function(tab, sel, col, label="") {
   sel <- which(sel)
-  if(length(sel) != 1L) stop(sprintf("%d table rows selected for column %s (expected 1)", length(sel), col))
+  if(length(sel) != 1L) {
+    stop(sprintf("%s%d table rows selected for column %s (expected 1)", if(label == "") "" else paste0(label, ": "),
+                 length(sel), col), call.=FALSE)
+  }
   tab[[col]][sel]
 }
 
@@ -67,15 +160,10 @@ check_error_fse <- function(error, fse) {
 }
 
 # HLT ensemble names of the B, C, D and E spacings, coarse -> fine; with --fse the B spacing is the
-# result at L* from finitevolume_modular.R (cB211.07.Lstar) instead of cB211.07.64.
+# result at L* from finitevolume_modular.R (cB211.07.Lstar) instead of cB211.07.64. These long names
+# are also the folder names of all later results.
 hlt_ensembles <- function(fse) {
   c(if(fse) "cB211.07.Lstar" else "cB211.07.64", "cC211.06.80", "cD211.054.96", "cE211.044.112")
-}
-
-# Short ensemble names used as folder names of the SCI/SIC results, coarse -> fine;
-# with --fse the B folder is BLstar instead of B64.
-short_ensembles <- function(fse) {
-  c(if(fse) "BLstar" else "B64", "C80", "D96", "E112")
 }
 
 ## ---------------------------------------------------------------------------
@@ -105,22 +193,16 @@ sysnoise <- function(n, sd, labels) {
 ## largest allowed relative difference between a central value and the mean of its bootstrap samples
 MEANTOL <- 0.01
 
-# Mean-value table of HLT results for the error string err (e.g. stat_HLT_FV): <base>_<err>.csv if it exists,
-# else the table of err without its last part (stat_HLT_FV -> stat_HLT, stat -> <base>.csv); stops otherwise.
-meantable_file <- function(base, err) {
-  parts <- strsplit(err, "_")[[1]]
-  shorter <- paste(head(parts, -1), collapse="_")
-  candidates <- c(paste0(base, "_", err, ".csv"), paste0(base, if(shorter == "") "" else paste0("_", shorter), ".csv"))
-  found <- candidates[file.exists(candidates)]
-  if(length(found) == 0L) stop("no mean-value table for error ", err, ", tried:\n", paste(candidates, collapse="\n"))
-  found[1]
-}
-
-# Stops if central values and the means of their bootstrap samples (one column per value) differ by more than
-# MEANTOL relative to the central value, i.e. if a mean table and a bootstrap file do not belong together.
+# Stops if a central value or the mean of its bootstrap samples (one column per value) is not finite, or if
+# they differ by more than MEANTOL relative to the central value, i.e. if a mean table and a bootstrap file
+# do not belong together; single missing samples are allowed (na.rm).
 check_boot_mean <- function(mean, boots, label, tol=MEANTOL) {
   bootmean <- if(is.null(dim(boots))) mean(boots, na.rm=TRUE) else colMeans(boots, na.rm=TRUE)
   stopifnot(length(bootmean) == length(mean))
+  nonfinite <- which(!is.finite(mean) | !is.finite(bootmean))
+  if(length(nonfinite) > 0L) {
+    stop(sprintf("%s: non-finite central value or bootstrap mean for value(s) %s", label, paste(nonfinite, collapse=", ")))
+  }
   bad <- which(abs(bootmean - mean) > tol*abs(mean))
   if(length(bad) > 0L) {
     stop(sprintf("%s: central value and mean of the bootstrap samples differ by more than %g%%:\n%s", label, 100*tol,
@@ -156,16 +238,6 @@ plot_pull_summary <- function(pull, iz, method, main, ylab="pull") {
 ## sigma -> 0 limit
 ## ---------------------------------------------------------------------------
 
-# Maps the continuum-limit choice to the tag of the contlim output files and the result type
-# (aic4/aic3: AIC average with 4/3 spacings, lin3: linear fit through the 3 coarsest spacings).
-contlim_choice <- function(choice) {
-  switch(choice,
-         aic4=list(nsp="nsp4", type="AIC", extrapolation="aic"),
-         aic3=list(nsp="nsp3", type="AIC", extrapolation="aic"),
-         lin3=list(nsp="nsp3", type="linear", extrapolation="linear"),
-         stop("--contlim must be one of aic4, aic3, lin3"))
-}
-
 # Exponents (n1, n2) of the sigma fit c0 + c1 s^n1 + c2 s^n2 for contribution iz:
 # (2, 4) for iz = 0, 1; (4, 6) for iz = 2, 3; (6, 8) for iz = 4.
 sigmapowers <- function(iz) {
@@ -187,6 +259,19 @@ make_fitfn <- function(iz) {
 make_fitfncomb <- function(iz) {
   n <- sigmapowers(iz)
   function(par, x, boot.r, maskfn, ...) par[1] + (par[2]*x^n[1] + par[3]*x^n[2])*maskfn + (par[4]*x^n[1] + par[5]*x^n[2])*(!maskfn)
+}
+
+# Saves the sigma -> 0 results per method (names of boots: sigmoid, erf, comb, aic): samples (iz, theta, boot)
+# and table rows, without (tag) and with (tag + sig) the sigma systematic; namefn(method, tag, ext) builds the names.
+save_sigma <- function(boots, bootssys, res, namefn, tag) {
+  sigtag <- add_errcomp(tag, "sig")
+  for(m in names(boots)) {
+    rows <- res[res$kernel == m, , drop=FALSE]
+    saveRDS(boots[[m]], namefn(m, tag, "RDS"))
+    saveRDS(bootssys[[m]], namefn(m, sigtag, "RDS"))
+    write.table(rows, namefn(m, tag, "csv"), row.names=FALSE)
+    write.table(rows, namefn(m, sigtag, "csv"), row.names=FALSE)
+  }
 }
 
 ## ---------------------------------------------------------------------------
@@ -225,15 +310,15 @@ linear3_model <- function(x) {
   list(name="linear (B,C,D)", fn=fitfnlin, par.guess=c(1, 1), mask=rank(-x) <= 3, col="black")
 }
 
-# Performs the bootstrap fit of one model; a failed fit is returned as a dummy with failed=TRUE,
-# which later gets AIC weight zero. npoints is the number of data points used in the fit.
+# Performs the bootstrap fit of one model; a failed fit is returned as a dummy with failed=TRUE and NA
+# results, which gets AIC weight zero and makes every later use of it NA. npoints = number of fitted points.
 do_contlim_fit <- function(model, x, y, boots, nboot) {
   fit <- try(bootstrap.nlsfit(x=x, y=y, bsamples=boots, fn=model$fn, par.guess=model$par.guess,
                               mask=model$mask, success.infos=1:4), silent=TRUE)
   npar <- length(model$par.guess)
   if(inherits(fit, "try-error")) {
     warning(paste("continuum fit", model$name, "failed:", as.character(fit)))
-    return(list(t0=rep(0, npar), se=rep(0, npar), t=array(0, dim=c(nboot, npar)), chisqr=Inf,
+    return(list(t0=rep(NA_real_, npar), se=rep(NA_real_, npar), t=array(NA_real_, dim=c(nboot, npar)), chisqr=Inf,
                 par.guess=model$par.guess, npoints=sum(model$mask), failed=TRUE))
   }
   fit$failed <- FALSE
@@ -241,20 +326,22 @@ do_contlim_fit <- function(model, x, y, boots, nboot) {
   return(fit)
 }
 
-# Averages the fits with w_k ~ exp(-(chi2_k + 2 Npar_k - Npoints_k)/2) as in arXiv:2504.06063 and returns
-# mean, bootstrap samples, statistical error, total error Dtot^2 = sum w dk^2 + sum w (xk - xbar)^2 and dsys.
+# Averages the successful fits with w_k ~ exp(-(chi2_k + 2 Npar_k - Npoints_k)/2) as in arXiv:2504.06063 and returns
+# mean, bootstrap samples, statistical error, total error Dtot^2 = sum w dk^2 + sum w (xk - xbar)^2 and dsys;
+# failed fits keep weight 0 in the returned weights (for the plot legend) but do not enter the average.
 contlim_aic_average <- function(fits) {
   ic <- sapply(fits, function(f) if(f$failed) Inf else f$chisqr + 2*length(f$par.guess) - f$npoints)
   if(!any(is.finite(ic))) stop("all continuum fits failed")
+  ok <- is.finite(ic)
   weights <- exp(-0.5*(ic - min(ic)))
   weights <- weights/sum(weights)
   t0 <- sapply(fits, function(f) f$t0[1])
   se <- sapply(fits, function(f) f$se[1])
   allboot <- sapply(fits, function(f) f$t[, 1])
-  average <- sum(t0*weights)
-  averageboot <- as.vector(allboot %*% weights)
+  average <- sum(t0[ok]*weights[ok])
+  averageboot <- as.vector(allboot[, ok, drop=FALSE] %*% weights[ok])
   averagese <- sd(averageboot, na.rm=TRUE)
-  dtot <- sqrt(sum(se^2*weights) + sum((t0 - average)^2*weights))
+  dtot <- sqrt(sum(se[ok]^2*weights[ok]) + sum((t0[ok] - average)^2*weights[ok]))
   dsys <- sqrt(max(dtot^2 - averagese^2, 0))
   return(list(weights=weights, mean=average, boot=averageboot, sd=averagese, dtot=dtot, dsys=dsys))
 }
@@ -294,7 +381,7 @@ plot_contlim <- function(x, y, dy, fits, models, aic, main, ylab="rho") {
 
 # Bundles the AIC result and the separate three-coarsest linear fit into the result lists and
 # table rows; pull/cutoff refer to the finest point (smallest x = a^2) used by the respective extrapolation,
-# found from x, so any ordering of the spacings works.
+# found from x, so any ordering of the spacings works. A failed linear fit gives NA everywhere.
 contlim_results <- function(aic, fits, models, fitlin, linmodel, x, y, nboot, seedlabels) {
   yfinest <- y[which.min(x)]
   pull <- (aic$mean - yfinest)/aic$sd
@@ -315,7 +402,9 @@ contlim_results <- function(aic, fits, models, fitlin, linmodel, x, y, nboot, se
   reslin <- list(mean=fitlin$t0[1], sd=fitlin$se[1], boot=fitlin$t[, 1], pull=0, cutoff=cutofflin,
                  dsys=0, dtot=fitlin$se[1], slope=fitlin$t0[2], dslope=fitlin$se[2])
   reslinsys <- reslin
-  reslinsys$boot <- fitlin$t[, 1] + sysnoise(nboot, dsyslin, seedlabels)
+  ## no noise with sd = NA for a failed fit (the samples are NA anyway)
+  noiselin <- if(fitlin$failed) rep(NA_real_, nboot) else sysnoise(nboot, dsyslin, seedlabels)
+  reslinsys$boot <- fitlin$t[, 1] + noiselin
   reslinsys$pull <- pulllin
   reslinsys$dsys <- dsyslin
   reslinsys$dtot <- sqrt(fitlin$se[1]^2 + dsyslin^2)
@@ -327,13 +416,35 @@ contlim_results <- function(aic, fits, models, fitlin, linmodel, x, y, nboot, se
   return(list(res=res, ressys=ressys, reslin=reslin, reslinsys=reslinsys, rows=rows))
 }
 
+# Saves the continuum-limit results of a run: the AIC average under the token aictoken (caic3/caic4) and the
+# linear fit through the three coarsest spacings under clin3, each as result list (RDS) and table rows (csv),
+# without (tag) and with (tag + cont) the continuum systematic; namefn(ctoken, tag, ext) builds the names.
+save_contlim <- function(reslist, reslistsys, reslistlinear, reslistlinearsys, restable, namefn, aictoken, tag) {
+  conttag <- add_errcomp(tag, "cont")
+  outputs <- list(list(token=aictoken, res=reslist, ressys=reslistsys, extrapolation="aic"),
+                  list(token="clin3", res=reslistlinear, ressys=reslistlinearsys, extrapolation="linear"))
+  for(o in outputs) {
+    rows <- restable[restable$extrapolation == o$extrapolation, , drop=FALSE]
+    saveRDS(o$res, namefn(o$token, tag, "RDS"))
+    saveRDS(o$ressys, namefn(o$token, conttag, "RDS"))
+    write.table(rows, namefn(o$token, tag, "csv"), row.names=FALSE)
+    write.table(rows, namefn(o$token, conttag, "csv"), row.names=FALSE)
+  }
+}
+
 ## ---------------------------------------------------------------------------
 ## integral over omega^2
 ## ---------------------------------------------------------------------------
 
 # Integration grid in omega^2 for the meson masses M_F, M_I: the momenta THETAS/10 * omega_max with the point 0
 # in front, and the upper limit omega_max^2, where omega_max = (1 - (M_F/M_I)^2)/2.
+# Warns if THETAS does not hold ten different momenta, the number the integral scripts are written for.
 omega2_grid <- function(MF, MI) {
+  ntheta <- length(unique(THETAS))
+  if(ntheta != 10L) {
+    warning(sprintf("THETAS holds %d different momenta, but the integral scripts expect 10 (arrays of 11 grid points incl. omega = 0)",
+                    ntheta), call.=FALSE)
+  }
   omegamax <- 0.5*(1-(MF/MI)^2)
   list(xval=(c(0, THETAS)/10 * omegamax)^2, upperbound=(omegamax)^2)
 }
@@ -403,6 +514,21 @@ integrate_spectrum <- function(xval, yval, bsamples, upperbound, main, ylab, sys
   rows <- data.frame(int=c(meanintspline, meaninttrapezoidal, meanintsimpson, meanint),
                      dint=c(sd(bsintspline), sd(bsinttrapezoidal), sd(bsintsimpson), sd(bstot)),
                      dsys=c(0, 0, 0, dsys), pull=c(0, 0, 0, pulls[sysindex]),
-                     type=c("spline", "trapezoidal", "simpson", "average"))
+                     type=INTTYPES)
   return(list(rows=rows, boots=rbind(bsintspline, bsinttrapezoidal, bsintsimpson, bstot), dsys=dsys, sysindex=sysindex))
+}
+
+# Saves the integrals of all Z and of their sum per integration rule: samples bsint[rule, iz, boot] (rules in
+# the order of INTTOKENS, the 5th entry is the average with the integration systematic) and table rows,
+# under tag; the average also with the systematic under tag + int. namefn(itoken, tag, ext) builds the names,
+# avgtoken replaces iavg (e.g. iavg-ext for an externally fixed choice of the systematic).
+save_integrals <- function(bsint, resint, namefn, tag, avgtoken="iavg") {
+  tokens <- c(INTTOKENS[1:3], avgtoken)
+  for(k in seq_along(tokens)) {
+    saveRDS(bsint[k, , ], namefn(tokens[k], tag, "RDS"))
+    write.table(resint[resint$type == INTTYPES[k], , drop=FALSE], namefn(tokens[k], tag, "csv"), row.names=FALSE)
+  }
+  inttag <- add_errcomp(tag, "int")
+  saveRDS(bsint[5, , ], namefn(avgtoken, inttag, "RDS"))
+  write.table(resint[resint$type == "average", , drop=FALSE], namefn(avgtoken, inttag, "csv"), row.names=FALSE)
 }

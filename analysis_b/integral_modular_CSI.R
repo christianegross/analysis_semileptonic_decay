@@ -7,6 +7,10 @@ library("christianesfunctions")
 library("optparse")
 library("splines")
 
+## integral over omega^2 of the sigma -> 0 results (last step of the CSI chain). Reads
+##   <folder>/<mode>_CSI_sigma_c<contlim>_s<kernel>_m<bmass>_err_<error>.{RDS,csv}
+## and writes per integration rule <mode>_CSI_integral_c<contlim>_s<kernel>_i<rule>_m<bmass>_err_<tag>.{RDS,csv}
+## (ispline, itrap, isimpson, iavg; iavg-ext with -x) for tag = -e, and the average also for -e plus int.
 
 if (TRUE) {
   # set option list
@@ -14,19 +18,19 @@ if (TRUE) {
     make_option(c("-m", "--mode"), type = "character", default = "DG",
                 help = "mode: DG, DM, DM2 [default %default]"),
     make_option(c("-k", "--kernel"), type = "character", default = "aic",
-                help = "kernel [default %default]"),
+                help = "result of the sigma -> 0 limit: sigmoid, erf, comb, aic, or one of them with -ext for the run with external AIC weights (e.g. aic-ext) [default %default]"),
     make_option(c("-f", "--folder"), type = "character", default = "-1",
-                help = "folder with results [default %default]"),
+                help = "folder with the output of sigma_modular_CSI.R [default %default]"),
     make_option(c("-p", "--plotfolder"), type = "character", default = "-1",
-                help = "folder where plots and tables are stored [default %default]"),
+                help = "folder where plots and tables are stored; -1 uses --folder [default %default]"),
     make_option(c("-b", "--bmass"), type = "integer", default = "-1",
                 help = "index for bmass [default %default]"),
     make_option(c("-e", "--error"), type = "character", default = "stat",
-                help = "errors included in data, append _ext if the sigma limit used external weights [default %default]"),
+                help = "error tag of the input: stat followed by any of HLT, FV, sig, cont [default %default]"),
     make_option(c("-a", "--massfolder"), type = "character", default = "-1",
                 help = "location where data for mass is stored [default %default]"),
-    make_option(c("-w", "--weightlist"), type = "character", default = "-1",
-                help = "weights to use for AIC average [default %default]"),
+    make_option(c("-x", "--sysindexlist"), type = "character", default = "-1",
+                help = "RDS with the pair of integration rules that sets the integration systematic, per Z (as written by a previous run); the average is then stored as iavg-ext [default %default]"),
     make_option(c("-c", "--contlim"), type = "character", default = "lin3",
                 help = "continuum limit used upstream: aic4 (AIC, 4 spacings), aic3 (AIC, 3 spacings), lin3 (linear, 3 coarsest spacings) [default %default]"),
     make_option(c("--fse"), action = "store_true", default = FALSE,
@@ -39,12 +43,17 @@ if (TRUE) {
 }
 
 
+errstring <- opt$error
+check_errtag(errstring, c("stat", "HLT", "FV", "sig", "cont"))
 ## an error tag with FV (finite-volume error) is only valid together with --fse
 check_error_fse(opt$error, opt$fse)
 ms <- mode_settings(opt$mode)
 modefolder <- ms$modefolder
 zmax <- ms$zmax
+if(!(opt$kernel %in% c(SIGMAMETHODS, paste0(SIGMAMETHODS, "-ext")))) stop("--kernel must be one of ", paste(SIGMAMETHODS, collapse=", "), ", optionally with -ext")
+choices <- c(contlim_token(opt$contlim), paste0("s", opt$kernel))
 
+if(opt$folder == "-1") stop("please set --folder")
 if(opt$plotfolder=="-1") opt$plotfolder <- opt$folder
 if(opt$massfolder=="-1") opt$massfolder <- opt$folder
 ## with --fse the input results are read from and all results written to the subfolder Lstar
@@ -52,36 +61,30 @@ opt$folder <- fse_folder(opt$folder, opt$fse)
 opt$plotfolder <- fse_folder(opt$plotfolder, opt$fse)
 dir.create(opt$plotfolder, showWarnings=FALSE, recursive=TRUE)
 
-stopifnot(opt$contlim %in% c("aic4", "aic3", "lin3"))
-## the chosen continuum limit is part of the file names written by sigma_modular_CSI.R (before a possible _ext)
-if(grepl("_ext$", opt$error)) {
-  errstring <- sub("_ext$", paste0("_", opt$contlim, "_ext"), opt$error)
-} else {
-  errstring <- paste0(opt$error, "_", opt$contlim)
-}
+## read in the output of sigma_modular_CSI.R
+inname <- function(ext) result_name(opt$folder, opt$mode, "CSI", "sigma", choices, opt$bmass, errstring, ext)
+res <- read_result(inname("csv"))
+## the table of the chosen method must contain only rows of that method (the kernel column has no -ext)
+if(!all(res$kernel == sub("-ext$", "", opt$kernel))) stop("table ", inname("csv"), " contains rows of another sigma method")
+boot <- read_result(inname("RDS"))
+stopifnot(dim(boot)[1] == zmax+1)
+nboot <- dim(boot)[3]
 
-## read in data
-if(file.exists(sprintf("%s/%s_CSI_sigma_m%d_%s.csv", opt$folder, opt$mode, opt$bmass, errstring))) {
-  res <- read.table(sprintf("%s/%s_CSI_sigma_m%d_%s.csv", opt$folder, opt$mode, opt$bmass, errstring), header=T)
-} else if (file.exists(sprintf("%s/%s_CSI_sigma_m%d_%s_smear.csv", opt$folder, opt$mode, opt$bmass, errstring))) {
-  res <- read.table(sprintf("%s/%s_CSI_sigma_m%d_%s_smear.csv", opt$folder, opt$mode, opt$bmass, errstring), header=T)
-} else stop("results table cannot be read")
-res <- res[res$kernel==opt$kernel, ]
-
-
-externalweights <- opt$weightlist!="-1"
-if(!externalweights) weightlist <- list()
-if(externalweights) weightlist <- readRDS(opt$weightlist)
+## externally fixed choice of the rule pair for the integration systematic (one entry per Z and for the sum)
+externalsysindex <- opt$sysindexlist!="-1"
+sysindexlist <- if(externalsysindex) readRDS(opt$sysindexlist) else list()
+avgtoken <- if(externalsysindex) "iavg-ext" else "iavg"
 
 masses <- read.table(sprintf("%s/masseslimit.csv", opt$massfolder), header=T)
 
 resint <- data.frame(iz=c(), int=c(), dint=c(), dsys=c(), pull=c(), type=c())
-boot <- readRDS(sprintf("%s/%s_CSI_sigma_%s_m%d_%s.RDS", opt$folder, opt$mode, opt$kernel, opt$bmass, errstring))
-stopifnot(dim(boot)[1] == zmax+1)
-nboot <- dim(boot)[3]
 bsint <- array(NA, dim=c(5, zmax+2, nboot))
 
-pdf(sprintf("%s/%s_CSI_integral_%s_m%d_%s.pdf", opt$plotfolder, opt$mode, opt$kernel, opt$bmass, errstring), title="")
+# Name of an output file of this script: <mode>_CSI_<step>_c<contlim>_s<kernel>[_<itoken>]_m<bmass>_err_<tag>.<ext>.
+outname <- function(itoken, tag, ext, step="integral") result_name(opt$plotfolder, opt$mode, "CSI", step, c(choices, itoken), opt$bmass, tag, ext)
+
+## the plots cover all rules: token i-ext with an external choice of the systematic, none otherwise
+pdf(outname(if(externalsysindex) "i-ext" else NULL, errstring, "pdf"), title="")
 
 grid <- omega2_grid(masses$M_F[opt$bmass], masses$M_I[opt$bmass])
 xval <- grid$xval
@@ -91,7 +94,7 @@ for(iz in 0:zmax) {
   ## set boundaries, integral points
 
   ## one value per momentum, in the order of THETAS (as xval and the bootstrap samples)
-  yval <- c(0, sapply(thetas, function(th) pick_one(res, res$mass==opt$bmass & res$iz==iz & res$theta==th & res$kernel==opt$kernel, "rho")))
+  yval <- c(0, sapply(thetas, function(th) pick_one(res, res$mass==opt$bmass & res$iz==iz & res$theta==th, "rho")))
 
   bsamples <- array(NA, dim=c(nboot, 11))
   bsamples[, 1] <- 0
@@ -101,8 +104,8 @@ for(iz in 0:zmax) {
   check_boot_mean(yval[-1], bsamples[, -1], sprintf("spectrum Z %d, mass %d", iz, opt$bmass))
   intres <- integrate_spectrum(xval, yval, bsamples, upperbound, ylab=modefolder,
                                main=paste("spline interpolation mass", opt$bmass, "Z", iz),
-                               sysindex=if(externalweights) weightlist[[iz+1]] else NULL)
-  if(!externalweights) weightlist[[iz+1]] <- intres$sysindex
+                               sysindex=if(externalsysindex) sysindexlist[[iz+1]] else NULL)
+  if(!externalsysindex) sysindexlist[[iz+1]] <- intres$sysindex
   resint <- rbind(resint, data.frame(iz=iz, intres$rows))
   bsint[1:4, iz+1, ] <- intres$boots
   bsint[5, iz+1, ] <- intres$boots[4, ] + sysnoise(nboot, intres$dsys, c(opt$mode, "CSI", opt$kernel, paste0("m", opt$bmass), paste0("iz", iz)))
@@ -112,7 +115,7 @@ for(iz in 0:zmax) {
 ## set boundaries, integral points
 
 ## sum over all Z per momentum, in the order of THETAS
-yval <- c(0, sapply(thetas, function(th) sum(sapply(0:zmax, function(iz) pick_one(res, res$mass==opt$bmass & res$iz==iz & res$theta==th & res$kernel==opt$kernel, "rho")))))
+yval <- c(0, sapply(thetas, function(th) sum(sapply(0:zmax, function(iz) pick_one(res, res$mass==opt$bmass & res$iz==iz & res$theta==th, "rho")))))
 bsamples <- array(NA, dim=c(nboot, 11))
 bsamples[, 1] <- 0
 bsamples[, 2:11] <- t(apply(boot, c(2, 3), sum))
@@ -121,8 +124,8 @@ bsamples[, 2:11] <- t(apply(boot, c(2, 3), sum))
 check_boot_mean(yval[-1], bsamples[, -1], sprintf("spectrum Z %d, mass %d", zmax+1, opt$bmass))
 intres <- integrate_spectrum(xval, yval, bsamples, upperbound, ylab=modefolder,
                              main=paste("spline interpolation mass", opt$bmass, "Z", zmax+1),
-                             sysindex=if(externalweights) weightlist[[zmax+2]] else NULL)
-if(!externalweights) weightlist[[zmax+2]] <- intres$sysindex
+                             sysindex=if(externalsysindex) sysindexlist[[zmax+2]] else NULL)
+if(!externalsysindex) sysindexlist[[zmax+2]] <- intres$sysindex
 resint <- rbind(resint, data.frame(iz=zmax+1, intres$rows))
 bsint[1:4, zmax+2, ] <- intres$boots
 bsint[5, zmax+2, ] <- intres$boots[4, ] + sysnoise(nboot, intres$dsys, c(opt$mode, "CSI", opt$kernel, paste0("m", opt$bmass), paste0("iz", zmax+1)))
@@ -130,12 +133,9 @@ bsint[5, zmax+2, ] <- intres$boots[4, ] + sysnoise(nboot, intres$dsys, c(opt$mod
 ## as the P_FSE page of finitevolume_modular.R
 pullrows <- resint[resint$type == "average", ]
 plot_pull_summary(pullrows$pull, pullrows$iz, pullrows$type,
-                  main=sprintf("%s CSI integral %s m%d %s: pull between integration rules", opt$mode, opt$kernel, opt$bmass, errstring))
+                  main=sprintf("%s CSI integral %s m%d %s: pull between integration rules", opt$mode, paste(choices, collapse=" "), opt$bmass, errstring))
 dev.off()
 
-## save results
-write.table(resint, sprintf("%s/%s_CSI_integral_%s_m%d_%s_int.csv", opt$plotfolder, opt$mode, opt$kernel, opt$bmass, errstring), row.names=F)
-saveRDS(bsint[1:3,,], sprintf("%s/%s_CSI_integral_%s_m%d_%s_all.RDS", opt$plotfolder, opt$mode, opt$kernel, opt$bmass, errstring))
-saveRDS(bsint[5,,], sprintf("%s/%s_CSI_integral_%s_m%d_%s_int.RDS", opt$plotfolder, opt$mode, opt$kernel, opt$bmass, errstring))
-saveRDS(bsint[4,,], sprintf("%s/%s_CSI_integral_%s_m%d_%s.RDS", opt$plotfolder, opt$mode, opt$kernel, opt$bmass, errstring))
-if(!externalweights) saveRDS(weightlist, sprintf("%s/%s_CSI_integral_%s_m%d_%s_weightlist.RDS", opt$plotfolder, opt$mode, opt$kernel, opt$bmass, errstring))
+## save results: one file per rule (ispline, itrap, isimpson, iavg[-ext]) under the input tag, the average also with int
+save_integrals(bsint, resint, outname, errstring, avgtoken=avgtoken)
+if(!externalsysindex) saveRDS(sysindexlist, outname(NULL, errstring, "RDS", step="integralsysindex"))

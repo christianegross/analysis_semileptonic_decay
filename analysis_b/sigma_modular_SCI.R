@@ -6,6 +6,10 @@ source(file.path(if(length(scriptfile) == 1L) dirname(normalizePath(scriptfile))
 library("optparse")
 library("christianesfunctions")
 
+## sigma -> 0 limit per ensemble (first step of the SCI and SIC chains). Reads the HLT results of both kernels
+## with error tag -e and writes, per method (ssigmoid, serf, scomb, saic),
+##   <plotfolder>/tables_fourlatticespacings/<mode>_SCI_sigma_s<method>_m<bmass>_err_<tag>.{RDS,csv}
+## for tag = -e and tag = -e plus sig (with the systematic of the sigma limit).
 
 if (TRUE) {
   # set option list
@@ -13,15 +17,15 @@ if (TRUE) {
     make_option(c("-m", "--mode"), type = "character", default = "DG",
                 help = "mode: DG, DM, DM2 [default %default]"),
     make_option(c("-f", "--folder"), type = "character", default = "-1",
-                help = "folder with results [default %default]"),
+                help = "folder of the ensemble with the HLT results, <base>/<ensemble> with the long ensemble name (e.g. cB211.07.64) [default %default]"),
     make_option(c("-p", "--plotfolder"), type = "character", default = "-1",
-                help = "analyse folder of the ensemble; plots and tables are stored in its subfolder tables_fourlatticespacings [default %default]"),
+                help = "folder whose subfolder tables_fourlatticespacings receives plots and tables; -1 uses --folder, which contlim_modular_SCI.R reads by default [default %default]"),
     make_option(c("-l", "--ensemble"), type = "character", default = "-1",
-                help = "ensemble to look at [default %default]"),
+                help = "ensemble to look at, long name (e.g. cB211.07.64); must be the last part of --folder [default %default]"),
     make_option(c("-b", "--bmass"), type = "integer", default = "-1",
                 help = "index for bmass [default %default]"),
     make_option(c("-e", "--error"), type = "character", default = "stat",
-                help = "errors included in data [default %default]"),
+                help = "error tag of the HLT input: stat followed by any of HLT, FV [default %default]"),
     make_option(c("-s", "--subfolder"), type = "character", default = "plots_backcomparison_3_sqrtsum",
                 help = "subfolder where results are stored [default %default]"),
     make_option(c("--fse"), action = "store_true", default = FALSE,
@@ -34,6 +38,8 @@ if (TRUE) {
 }
 
 
+errstring <- opt$error
+check_errtag(errstring, c("stat", "HLT", "FV"))
 ## an error tag with FV (finite-volume error) is only valid together with --fse
 check_error_fse(opt$error, opt$fse)
 ms <- mode_settings(opt$mode)
@@ -48,44 +54,50 @@ if(!(opt$ensemble %in% hlt_ensembles(opt$fse))) {
 }
 afm <- afmtable[[opt$ensemble]]
 
+## folders carry the long ensemble name everywhere: the folder of the ensemble must end in it, so that
+## contlim_modular_SCI.R finds the results under <base>/<ensemble>/tables_fourlatticespacings
+if(opt$folder == "-1") stop("please set --folder")
+if(basename(sub("/+$", "", opt$folder)) != opt$ensemble) {
+  stop(sprintf("--folder %s does not end in the ensemble name %s", opt$folder, opt$ensemble))
+}
+
 if(opt$plotfolder=="-1") opt$plotfolder <- opt$folder
 ## all output goes to tables_fourlatticespacings, which contlim_modular_SCI.R reads by default
 outfolder <- fse_folder(file.path(opt$plotfolder, "tables_fourlatticespacings"), opt$fse)  ## with --fse: subfolder Lstar
 dir.create(file.path(outfolder, "fits"), showWarnings=FALSE, recursive=TRUE)
 
+# Name of an output file of this script: <mode>_SCI_<step>_<choices>_m<bmass>[_<extra>]_err_<tag>.<ext>.
+outname <- function(step, choices, tag, ext, folder=outfolder, extra=NULL) {
+  result_name(folder, opt$mode, "SCI", step, choices, opt$bmass, tag, ext, extra=extra)
+}
 
-errstring <- opt$error
 thetas <- THETAS
 
-res <- data.frame(ensemble=c(), mass=c(), iz=c(), theta=c(), rho=c(), drho=c(), pull=c(), dsys=c(), kernel=c(), weight=c())
+res <- data.frame(mass=c(), iz=c(), theta=c(), rho=c(), drho=c(), pull=c(), dsys=c(), kernel=c(), weight=c())
 
-pdf(sprintf("%s/%s_SCI_sigma_m%d_%s_smear.pdf", outfolder, opt$mode, opt$bmass, errstring), title="")
+pdf(outname("sigma", NULL, errstring, "pdf"), title="")
 for(theta in thetas) {
   ## HLT results of one kernel: <folder>/th<theta>/<subfolder>/<modeprefix>chosen_<kernel>_BJnu_m<mass>_th<theta>_ik0<suffix>
   infile <- function(kernel, suffix) sprintf("%s/th%s/%s/%s_m%d_th%s_ik0%s", opt$folder, as.character(theta), opt$subfolder, chosen_stem(opt$mode, kernel), opt$bmass, as.character(theta), suffix)
-  ## mean values from the table that belongs to the error string (or to the error string without its last part)
-  tablesigmoid <- read.table(meantable_file(infile("sigmoid", ""), errstring), header=T)
-  tableerf <- read.table(meantable_file(infile("erf", ""), errstring), header=T)
+  ## mean values from the table of the error tag
+  tablesigmoid <- read.table(hlt_meantable(infile("sigmoid", ""), errstring), header=T)
+  tableerf <- read.table(hlt_meantable(infile("erf", ""), errstring), header=T)
   ## rows in the order of the bootstrap arrays (iz, ieps), so that x, y and the samples belong together
   tablesigmoid <- tablesigmoid[order(tablesigmoid$iz, tablesigmoid$ieps), ]
   tableerf <- tableerf[order(tableerf$iz, tableerf$ieps), ]
 
   ## eps is sigma/M and mass is a*M, so sigma[GeV] = eps * mass / a[fm] * hbarc (as in contlim_modular_CSI.R)
-  tablesigmoid$sigma <- tablesigmoid$eps * tablesigmoid$mass / afm * 0.1973269804
-  tableerf$sigma <- tableerf$eps * tableerf$mass / afm * 0.1973269804
+  tablesigmoid$sigma <- tablesigmoid$eps * tablesigmoid$mass / afm * hbarc
+  tableerf$sigma <- tableerf$eps * tableerf$mass / afm * hbarc
 
   ## bootstrap samples (iz, isigma, boot)
   bootsigmoid <- readRDS(infile("sigmoid", sprintf("_boots_err_%s.RDS", errstring)))
   booterf <- readRDS(infile("erf", sprintf("_boots_err_%s.RDS", errstring)))
 
-  ## allocate result arrays (iz, theta, boot) once the number of bootstrap samples is known
+  ## allocate result arrays (iz, theta, boot) per method once the number of bootstrap samples is known
   if(theta == thetas[1]) {
     nboot <- dim(bootsigmoid)[3]
-    newarray <- function() array(NA, dim=c(zmax+1, length(thetas), nboot))
-    bootssigmoid <- newarray(); bootssigmoid_sys <- newarray()
-    bootserf <- newarray(); bootserf_sys <- newarray()
-    bootscomb <- newarray(); bootscomb_sys <- newarray()
-    bootsaic <- newarray(); bootsaic_sys <- newarray()
+    boots <- bootssys <- setNames(lapply(SIGMAMETHODS, function(m) array(NA, dim=c(zmax+1, length(thetas), nboot))), SIGMAMETHODS)
   }
   stopifnot(nboot == dim(bootsigmoid)[3], nboot == dim(booterf)[3])
 
@@ -169,16 +181,16 @@ for(theta in thetas) {
     dsysaic <- sqrt(max(dtotaic^2-averagese^2, 0))
     res <- rbind(res, data.frame(mass=opt$bmass, iz=iz, theta=theta, rho=average, drho=averagese, pull=pullaic, dsys=dsysaic, kernel="aic", weight=1))
 
+    ## samples per method without and with the sigma systematic (seed labels as before the renaming)
     itheta <- which(theta==thetas)
-    bootssigmoid[iz+1, itheta, ] <- fitsigmoid$t[, 1]
-    bootssigmoid_sys[iz+1, itheta, ] <- fitsigmoid$t[, 1] + sysnoise(nboot, dsyssigmoid, c(opt$mode, "SCI", opt$ensemble, paste0("m", opt$bmass), paste0("th", theta), paste0("iz", iz), "sigmoid"))
-    bootserf[iz+1, itheta, ] <- fiterf$t[, 1]
-    bootserf_sys[iz+1, itheta, ] <- fiterf$t[, 1] + sysnoise(nboot, dsyserf, c(opt$mode, "SCI", opt$ensemble, paste0("m", opt$bmass), paste0("th", theta), paste0("iz", iz), "erf"))
-    bootscomb[iz+1, itheta, ] <- fitcomb$t[, 1]
-    bootscomb_sys[iz+1, itheta, ] <- fitcomb$t[, 1] + sysnoise(nboot, dsyscomb, c(opt$mode, "SCI", opt$ensemble, paste0("m", opt$bmass), paste0("th", theta), paste0("iz", iz), "comb"))
-    bootsaic[iz+1, itheta, ] <- averageboot
-    bootsaic_sys[iz+1, itheta, ] <- averageboot + sysnoise(nboot, dsysaic, c(opt$mode, "SCI", opt$ensemble, paste0("m", opt$bmass), paste0("th", theta), paste0("iz", iz), "aic"))
-    saveRDS(list(fitsigmoid=fitsigmoid, fiterf=fiterf, fitcomb=fitcomb, average=average, averagese=averagese, weights=weights, dsysaic=dsysaic), sprintf("%s/fits/%s_SCI_sigma_%s_m%d_%s_th%s_iz%d_fits.RDS", outfolder, opt$mode, "sigmoid", opt$bmass, errstring, as.character(theta), iz))
+    samples <- list(sigmoid=fitsigmoid$t[, 1], erf=fiterf$t[, 1], comb=fitcomb$t[, 1], aic=averageboot)
+    dsys <- c(sigmoid=dsyssigmoid, erf=dsyserf, comb=dsyscomb, aic=dsysaic)
+    for(m in SIGMAMETHODS) {
+      boots[[m]][iz+1, itheta, ] <- samples[[m]]
+      bootssys[[m]][iz+1, itheta, ] <- samples[[m]] + sysnoise(nboot, dsys[[m]], c(opt$mode, "SCI", opt$ensemble, paste0("m", opt$bmass), paste0("th", theta), paste0("iz", iz), m))
+    }
+    saveRDS(list(fitsigmoid=fitsigmoid, fiterf=fiterf, fitcomb=fitcomb, average=average, averagese=averagese, weights=weights, dsysaic=dsysaic),
+            outname("sigmafits", NULL, errstring, "RDS", folder=file.path(outfolder, "fits"), extra=c(paste0("th", theta), paste0("iz", iz))))
 
   }
 
@@ -188,12 +200,5 @@ plot_pull_summary(res$pull, res$iz, res$kernel,
                   main=sprintf("%s SCI sigma limit %s m%d %s: pull of sigma -> 0 vs smallest sigma", opt$mode, opt$ensemble, opt$bmass, errstring))
 dev.off()
 
-saveRDS(bootssigmoid, file=sprintf("%s/%s_SCI_sigma_%s_m%d_%s.RDS", outfolder, opt$mode, "sigmoid", opt$bmass, errstring))
-saveRDS(bootssigmoid_sys, file=sprintf("%s/%s_SCI_sigma_%s_m%d_%s_smear.RDS", outfolder, opt$mode, "sigmoid", opt$bmass, errstring))
-saveRDS(bootserf, file=sprintf("%s/%s_SCI_sigma_%s_m%d_%s.RDS", outfolder, opt$mode, "erf", opt$bmass, errstring))
-saveRDS(bootserf_sys, file=sprintf("%s/%s_SCI_sigma_%s_m%d_%s_smear.RDS", outfolder, opt$mode, "erf", opt$bmass, errstring))
-saveRDS(bootscomb, file=sprintf("%s/%s_SCI_sigma_%s_m%d_%s.RDS", outfolder, opt$mode, "comb", opt$bmass, errstring))
-saveRDS(bootscomb_sys, file=sprintf("%s/%s_SCI_sigma_%s_m%d_%s_smear.RDS", outfolder, opt$mode, "comb", opt$bmass, errstring))
-saveRDS(bootsaic, file=sprintf("%s/%s_SCI_sigma_%s_m%d_%s.RDS", outfolder, opt$mode, "aic", opt$bmass, errstring))
-saveRDS(bootsaic_sys, file=sprintf("%s/%s_SCI_sigma_%s_m%d_%s_smear.RDS", outfolder, opt$mode, "aic", opt$bmass, errstring))
-write.table(res, sprintf("%s/%s_SCI_sigma_m%d_%s_smear.csv", outfolder, opt$mode, opt$bmass, errstring), row.names=F)
+## per method s<method>: samples and table under the input tag and under the tag plus sig
+save_sigma(boots, bootssys, res, function(m, tag, ext) outname("sigma", paste0("s", m), tag, ext), errstring)

@@ -7,6 +7,10 @@ library("christianesfunctions")
 library("optparse")
 library("splines")
 
+## integral over omega^2 of the continuum spectra (last step of the SCI chain). Reads
+##   <folder>/<mode>_SCI_contlim_s<kernel>_c<contlim>_m<bmass>_err_<error>.{RDS,csv}
+## and writes per integration rule <mode>_SCI_integral_s<kernel>_c<contlim>_i<rule>_m<bmass>_err_<tag>.{RDS,csv}
+## (ispline, itrap, isimpson, iavg) for tag = -e, and the average also for -e plus int.
 
 if (TRUE) {
   # set option list
@@ -14,15 +18,15 @@ if (TRUE) {
     make_option(c("-m", "--mode"), type = "character", default = "DG",
                 help = "mode: DG, DM, DM2 [default %default]"),
     make_option(c("-k", "--kernel"), type = "character", default = "aic",
-                help = "kernel [default %default]"),
+                help = "result of the sigma -> 0 limit: sigmoid, erf, comb, aic [default %default]"),
     make_option(c("-f", "--folder"), type = "character", default = "-1",
-                help = "folder with results [default %default]"),
+                help = "folder with the output of contlim_modular_SCI.R [default %default]"),
     make_option(c("-p", "--plotfolder"), type = "character", default = "-1",
-                help = "folder where plots and tables are stored [default %default]"),
+                help = "folder where plots and tables are stored; -1 uses --folder [default %default]"),
     make_option(c("-b", "--bmass"), type = "integer", default = "-1",
                 help = "index for bmass [default %default]"),
     make_option(c("-e", "--error"), type = "character", default = "stat",
-                help = "errors included in data [default %default]"),
+                help = "error tag of the input: stat followed by any of HLT, FV, sig, cont [default %default]"),
     make_option(c("-a", "--massfolder"), type = "character", default = "-1",
                 help = "location where data for mass is stored [default %default]"),
     make_option(c("-c", "--contlim"), type = "character", default = "lin3",
@@ -37,12 +41,17 @@ if (TRUE) {
 }
 
 
+errstring <- opt$error
+check_errtag(errstring, c("stat", "HLT", "FV", "sig", "cont"))
 ## an error tag with FV (finite-volume error) is only valid together with --fse
 check_error_fse(opt$error, opt$fse)
 ms <- mode_settings(opt$mode)
 modefolder <- ms$modefolder
 zmax <- ms$zmax
+stopifnot(opt$kernel %in% SIGMAMETHODS)
+choices <- c(paste0("s", opt$kernel), contlim_token(opt$contlim))
 
+if(opt$folder == "-1") stop("please set --folder")
 if(opt$plotfolder=="-1") opt$plotfolder <- opt$folder
 if(opt$massfolder=="-1") opt$massfolder <- opt$folder
 ## with --fse the input results are read from and all results written to the subfolder Lstar
@@ -50,25 +59,21 @@ opt$folder <- fse_folder(opt$folder, opt$fse)
 opt$plotfolder <- fse_folder(opt$plotfolder, opt$fse)
 dir.create(opt$plotfolder, showWarnings=FALSE, recursive=TRUE)
 
-cl <- contlim_choice(opt$contlim)
-
-## the chosen continuum limit is part of all output file names
-errstring <- paste0(opt$error, "_", opt$contlim)
-
 ## read in output of contlim_modular_SCI.R
-clname <- function(suffix) sprintf("%s/%s_SCI_contlimit_%s_m%d_%s_%s_%s", opt$folder, opt$mode, opt$kernel, opt$bmass, opt$error, cl$nsp, suffix)
-if(!file.exists(clname("cont.csv"))) stop(paste("table results could not be read in:", clname("cont.csv")))
-res <- read.table(clname("cont.csv"), header=T)
-res <- res[res$extrapolation==cl$extrapolation, ]
+inname <- function(ext) result_name(opt$folder, opt$mode, "SCI", "contlim", choices, opt$bmass, errstring, ext)
+res <- read_result(inname("csv"))
+boot <- read_result(inname("RDS"))
+boot <- sapply(boot, getElement, name="boot")
+nboot <- nrow(boot)
 
 masses <- read.table(sprintf("%s/masseslimit.csv", opt$massfolder), header=T)
 resint <- data.frame(iz=c(), int=c(), dint=c(), dsys=c(), pull=c(), type=c())
-boot <- readRDS(clname(paste0(cl$type, ".RDS")))
-boot <- sapply(boot, getElement, name="boot")
-nboot <- nrow(boot)
 bsint <- array(NA, dim=c(5, zmax+2, nboot))
 
-pdf(sprintf("%s/%s_SCI_integral_%s_m%d_%s.pdf", opt$plotfolder, opt$mode, opt$kernel, opt$bmass, errstring), title="")
+# Name of an output file of this script: <mode>_SCI_integral_s<kernel>_c<contlim>[_<itoken>]_m<bmass>_err_<tag>.<ext>.
+outname <- function(itoken, tag, ext) result_name(opt$plotfolder, opt$mode, "SCI", "integral", c(choices, itoken), opt$bmass, tag, ext)
+
+pdf(outname(NULL, errstring, "pdf"), title="")
 
 grid <- omega2_grid(masses$M_F[opt$bmass], masses$M_I[opt$bmass])
 xval <- grid$xval
@@ -117,11 +122,8 @@ bsint[5, zmax+2, ] <- intres$boots[4, ] + sysnoise(nboot, intres$dsys, c(opt$mod
 ## as the P_FSE page of finitevolume_modular.R
 pullrows <- resint[resint$type == "average", ]
 plot_pull_summary(pullrows$pull, pullrows$iz, pullrows$type,
-                  main=sprintf("%s SCI integral %s m%d %s: pull between integration rules", opt$mode, opt$kernel, opt$bmass, errstring))
+                  main=sprintf("%s SCI integral %s m%d %s: pull between integration rules", opt$mode, paste(choices, collapse=" "), opt$bmass, errstring))
 dev.off()
 
-## save results
-write.table(resint, sprintf("%s/%s_SCI_integral_%s_m%d_%s_int.csv", opt$plotfolder, opt$mode, opt$kernel, opt$bmass, errstring), row.names=F)
-saveRDS(bsint[1:3,,], sprintf("%s/%s_SCI_integral_%s_m%d_%s_all.RDS", opt$plotfolder, opt$mode, opt$kernel, opt$bmass, errstring))
-saveRDS(bsint[5,,], sprintf("%s/%s_SCI_integral_%s_m%d_%s_int.RDS", opt$plotfolder, opt$mode, opt$kernel, opt$bmass, errstring))
-saveRDS(bsint[4,,], sprintf("%s/%s_SCI_integral_%s_m%d_%s.RDS", opt$plotfolder, opt$mode, opt$kernel, opt$bmass, errstring))
+## save results: one file per rule (ispline, itrap, isimpson, iavg) under the input tag, the average also with int
+save_integrals(bsint, resint, outname, errstring)

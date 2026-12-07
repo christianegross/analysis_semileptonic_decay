@@ -6,6 +6,10 @@ source(file.path(if(length(scriptfile) == 1L) dirname(normalizePath(scriptfile))
 library("optparse")
 library("christianesfunctions")
 
+## sigma -> 0 limit of the continuum results (second step of the CSI chain). Reads for both kernels and all momenta
+##   <folder>/<mode>_CSI_contlim_k<kernel>_c<contlim>_m<bmass>_th<theta>_err_<error>.{RDS,csv}
+## and writes per method <mode>_CSI_sigma_c<contlim>_s<method>_m<bmass>_err_<tag>.{RDS,csv} (ssigmoid, serf,
+## scomb, saic; with -w the tokens get -ext) for tag = -e and -e plus sig.
 
 if (TRUE) {
   # set option list
@@ -13,15 +17,15 @@ if (TRUE) {
     make_option(c("-m", "--mode"), type = "character", default = "DG",
                 help = "mode: DG, DM, DM2 [default %default]"),
     make_option(c("-f", "--folder"), type = "character", default = "-1",
-                help = "folder with results [default %default]"),
+                help = "folder with the output of contlim_modular_CSI.R [default %default]"),
     make_option(c("-p", "--plotfolder"), type = "character", default = "-1",
-                help = "folder where plots and tables are stored [default %default]"),
+                help = "folder where plots and tables are stored; -1 uses --folder [default %default]"),
     make_option(c("-b", "--bmass"), type = "integer", default = "-1",
                 help = "index for bmass [default %default]"),
     make_option(c("-e", "--error"), type = "character", default = "stat",
-                help = "errors included in data [default %default]"),
+                help = "error tag of the input: stat followed by any of HLT, FV, cont [default %default]"),
     make_option(c("-w", "--weightlist"), type = "character", default = "-1",
-                help = "weights to use for AIC average [default %default]"),
+                help = "RDS with the AIC weights to use (as written by a previous run); the method tokens then get -ext [default %default]"),
     make_option(c("-c", "--contlim"), type = "character", default = "lin3",
                 help = "continuum limit to use: aic4 (AIC, 4 spacings), aic3 (AIC, 3 spacings), lin3 (linear, 3 coarsest spacings) [default %default]"),
     make_option(c("--fse"), action = "store_true", default = FALSE,
@@ -34,22 +38,22 @@ if (TRUE) {
 }
 
 
+errstring <- opt$error
+check_errtag(errstring, c("stat", "HLT", "FV", "cont"))
 ## an error tag with FV (finite-volume error) is only valid together with --fse
 check_error_fse(opt$error, opt$fse)
 ms <- mode_settings(opt$mode)
 modefolder <- ms$modefolder
 zmax <- ms$zmax
+ctoken <- contlim_token(opt$contlim)
 
+if(opt$folder == "-1") stop("please set --folder")
 if(opt$plotfolder=="-1") opt$plotfolder <- opt$folder
 ## with --fse the continuum-limit results are read from and all results written to the subfolder Lstar
 opt$folder <- fse_folder(opt$folder, opt$fse)
 opt$plotfolder <- fse_folder(opt$plotfolder, opt$fse)
 dir.create(file.path(opt$plotfolder, "fits"), showWarnings=FALSE, recursive=TRUE)
 
-cl <- contlim_choice(opt$contlim)
-
-## the chosen continuum limit is part of all output file names
-errstring <- paste0(opt$error, "_", opt$contlim)
 thetas <- THETAS
 
 res <- data.frame(mass=c(), iz=c(), theta=c(), rho=c(), drho=c(), pull=c(), dsys=c(), kernel=c(), weight=c())
@@ -57,36 +61,38 @@ res <- data.frame(mass=c(), iz=c(), theta=c(), rho=c(), drho=c(), pull=c(), dsys
 externalweights <- opt$weightlist!="-1"
 if(!externalweights) weightlist <- list()
 if(externalweights) weightlist <- readRDS(opt$weightlist)
-if(externalweights) errstring <- paste0(errstring, "_ext")
+## method tokens: s<method>, with -ext for externally given weights
+extsuffix <- if(externalweights) "-ext" else ""
 
-pdf(sprintf("%s/%s_CSI_sigma_m%d_%s_smear.pdf", opt$plotfolder, opt$mode, opt$bmass, errstring), title="")
+# Name of an output file of this script: <mode>_CSI_<step>_c<contlim>[_<stoken>]_m<bmass>[_<extra>]_err_<tag>.<ext>.
+outname <- function(step, stoken, tag, ext, folder=opt$plotfolder, extra=NULL) {
+  result_name(folder, opt$mode, "CSI", step, c(ctoken, stoken), opt$bmass, tag, ext, extra=extra)
+}
+
+## plots and fit files cover all methods: token s-ext with external weights, none otherwise
+alltoken <- if(externalweights) "s-ext" else NULL
+pdf(outname("sigma", alltoken, errstring, "pdf"), title="")
 
 for(theta in thetas) {
   ## output of contlim_modular_CSI.R for this momentum, both kernels
-  clname <- function(kernel, suffix) sprintf("%s/%s_CSI_contlimit_%s_m%d_th%s_%s_%s_%s", opt$folder, opt$mode, kernel, opt$bmass, as.character(theta), opt$error, cl$nsp, suffix)
-  if(!file.exists(clname("sigmoid", "cont.csv")) | !file.exists(clname("erf", "cont.csv"))) stop(paste("result table continuum limit cannot be read:", clname("sigmoid", "cont.csv")))
-  tablesigmoid <- read.table(clname("sigmoid", "cont.csv"), header=T)
-  tableerf <- read.table(clname("erf", "cont.csv"), header=T)
-  tablesigmoid <- tablesigmoid[tablesigmoid$extrapolation==cl$extrapolation, ]
-  tableerf <- tableerf[tableerf$extrapolation==cl$extrapolation, ]
+  inname <- function(kernel, ext) result_name(opt$folder, opt$mode, "CSI", "contlim", c(paste0("k", kernel), ctoken), opt$bmass, errstring, ext,
+                                              extra=paste0("th", as.character(theta)))
+  tablesigmoid <- read_result(inname("sigmoid", "csv"))
+  tableerf <- read_result(inname("erf", "csv"))
 
-  datsigmoid <- readRDS(clname("sigmoid", paste0(cl$type, ".RDS")))
+  datsigmoid <- read_result(inname("sigmoid", "RDS"))
   meansigmoid <- unlist(sapply(datsigmoid, getElement, name="mean"))
   bootsigmoid <- sapply(datsigmoid, getElement, name="boot")
-  daterf <- readRDS(clname("erf", paste0(cl$type, ".RDS")))
+  daterf <- read_result(inname("erf", "RDS"))
   meanerf <- unlist(sapply(daterf, getElement, name="mean"))
   booterf <- sapply(daterf, getElement, name="boot")
   check_boot_mean(meansigmoid, bootsigmoid, sprintf("continuum limit sigmoid, theta %s", theta))
   check_boot_mean(meanerf, booterf, sprintf("continuum limit erf, theta %s", theta))
 
-  ## allocate result arrays (iz, theta, boot) once the number of bootstrap samples is known
+  ## allocate result arrays (iz, theta, boot) per method once the number of bootstrap samples is known
   if(theta == thetas[1]) {
     nboot <- nrow(bootsigmoid)
-    newarray <- function() array(NA, dim=c(zmax+1, length(thetas), nboot))
-    bootssigmoid <- newarray(); bootssigmoid_sys <- newarray()
-    bootserf <- newarray(); bootserf_sys <- newarray()
-    bootscomb <- newarray(); bootscomb_sys <- newarray()
-    bootsaic <- newarray(); bootsaic_sys <- newarray()
+    boots <- bootssys <- setNames(lapply(SIGMAMETHODS, function(m) array(NA, dim=c(zmax+1, length(thetas), nboot))), SIGMAMETHODS)
   }
   stopifnot(nboot == nrow(bootsigmoid), nboot == nrow(booterf))
 
@@ -96,6 +102,10 @@ for(theta in thetas) {
 
     namessigmoid <- paste0("iz", iz, "sigma", tablesigmoid$isigma[tablesigmoid$iz==iz])
     nameserf <- paste0("iz", iz, "sigma", tableerf$isigma[tableerf$iz==iz])
+    ## a duplicated row in a continuum-limit table would enter the fit twice
+    if(anyDuplicated(namessigmoid) || anyDuplicated(nameserf)) {
+      stop(sprintf("theta %s iz %d: duplicated sigma entries in the continuum-limit table", theta, iz))
+    }
     xsigmoid <- tablesigmoid$sigma[tablesigmoid$iz==iz]
     xerf <- tableerf$sigma[tableerf$iz==iz]/2.5
 
@@ -167,34 +177,28 @@ for(theta in thetas) {
     dsysaic <- sqrt(max(dtotaic^2-averagese^2, 0))
     res <- rbind(res, data.frame(mass=opt$bmass, iz=iz, theta=theta, rho=average, drho=averagese, pull=pullaic, dsys=dsysaic, kernel="aic", weight=1))
 
+    ## samples per method without and with the sigma systematic (seed labels as before the renaming)
     itheta <- which(theta==thetas)
-    bootssigmoid[iz+1, itheta, ] <- fitsigmoid$t[, 1]
-    bootssigmoid_sys[iz+1, itheta, ] <- fitsigmoid$t[, 1] + sysnoise(nboot, dsyssigmoid, c(opt$mode, "CSI", paste0("m", opt$bmass), paste0("th", theta), paste0("iz", iz), "sigmoid"))
-    bootserf[iz+1, itheta, ] <- fiterf$t[, 1]
-    bootserf_sys[iz+1, itheta, ] <- fiterf$t[, 1] + sysnoise(nboot, dsyserf, c(opt$mode, "CSI", paste0("m", opt$bmass), paste0("th", theta), paste0("iz", iz), "erf"))
-    bootscomb[iz+1, itheta, ] <- fitcomb$t[, 1]
-    bootscomb_sys[iz+1, itheta, ] <- fitcomb$t[, 1] + sysnoise(nboot, dsyscomb, c(opt$mode, "CSI", paste0("m", opt$bmass), paste0("th", theta), paste0("iz", iz), "comb"))
-    bootsaic[iz+1, itheta, ] <- averageboot
-    bootsaic_sys[iz+1, itheta, ] <- averageboot + sysnoise(nboot, dsysaic, c(opt$mode, "CSI", paste0("m", opt$bmass), paste0("th", theta), paste0("iz", iz), "aic"))
+    samples <- list(sigmoid=fitsigmoid$t[, 1], erf=fiterf$t[, 1], comb=fitcomb$t[, 1], aic=averageboot)
+    dsys <- c(sigmoid=dsyssigmoid, erf=dsyserf, comb=dsyscomb, aic=dsysaic)
+    for(m in SIGMAMETHODS) {
+      boots[[m]][iz+1, itheta, ] <- samples[[m]]
+      bootssys[[m]][iz+1, itheta, ] <- samples[[m]] + sysnoise(nboot, dsys[[m]], c(opt$mode, "CSI", paste0("m", opt$bmass), paste0("th", theta), paste0("iz", iz), m))
+    }
 
-    saveRDS(list(fitsigmoid=fitsigmoid, fiterf=fiterf, fitcomb=fitcomb, average=average, averagese=averagese, weights=weights, dsysaic=dsysaic), sprintf("%s/fits/%s_CSI_sigma_%s_m%d_%s_th%s_iz%d_fits.RDS", opt$plotfolder, opt$mode, "sigmoid", opt$bmass, errstring, as.character(theta), iz))
+    saveRDS(list(fitsigmoid=fitsigmoid, fiterf=fiterf, fitcomb=fitcomb, average=average, averagese=averagese, weights=weights, dsysaic=dsysaic),
+            outname("sigmafits", alltoken, errstring, "RDS", folder=file.path(opt$plotfolder, "fits"),
+                    extra=c(paste0("th", theta), paste0("iz", iz))))
 
   }
 
 }
 ## summary page: pull factors of all results (as the P_FSE page of finitevolume_modular.R)
 plot_pull_summary(res$pull, res$iz, res$kernel,
-                  main=sprintf("%s CSI sigma limit m%d %s: pull of sigma -> 0 vs smallest sigma", opt$mode, opt$bmass, errstring))
+                  main=sprintf("%s CSI sigma limit %s m%d %s%s: pull of sigma -> 0 vs smallest sigma", opt$mode, ctoken, opt$bmass, errstring, extsuffix))
 dev.off()
 
-saveRDS(bootssigmoid, file=sprintf("%s/%s_CSI_sigma_%s_m%d_%s.RDS", opt$plotfolder, opt$mode, "sigmoid", opt$bmass, errstring))
-saveRDS(bootssigmoid_sys, file=sprintf("%s/%s_CSI_sigma_%s_m%d_%s_smear.RDS", opt$plotfolder, opt$mode, "sigmoid", opt$bmass, errstring))
-saveRDS(bootserf, file=sprintf("%s/%s_CSI_sigma_%s_m%d_%s.RDS", opt$plotfolder, opt$mode, "erf", opt$bmass, errstring))
-saveRDS(bootserf_sys, file=sprintf("%s/%s_CSI_sigma_%s_m%d_%s_smear.RDS", opt$plotfolder, opt$mode, "erf", opt$bmass, errstring))
-saveRDS(bootscomb, file=sprintf("%s/%s_CSI_sigma_%s_m%d_%s.RDS", opt$plotfolder, opt$mode, "comb", opt$bmass, errstring))
-saveRDS(bootscomb_sys, file=sprintf("%s/%s_CSI_sigma_%s_m%d_%s_smear.RDS", opt$plotfolder, opt$mode, "comb", opt$bmass, errstring))
-saveRDS(bootsaic, file=sprintf("%s/%s_CSI_sigma_%s_m%d_%s.RDS", opt$plotfolder, opt$mode, "aic", opt$bmass, errstring))
-saveRDS(bootsaic_sys, file=sprintf("%s/%s_CSI_sigma_%s_m%d_%s_smear.RDS", opt$plotfolder, opt$mode, "aic", opt$bmass, errstring))
-write.table(res, sprintf("%s/%s_CSI_sigma_m%d_%s_smear.csv", opt$plotfolder, opt$mode, opt$bmass, errstring), row.names=F)
+## per method s<method>[-ext]: samples and table under the input tag and under the tag plus sig
+save_sigma(boots, bootssys, res, function(m, tag, ext) outname("sigma", paste0("s", m, extsuffix), tag, ext), errstring)
 
-if(!externalweights) saveRDS(weightlist, file=sprintf("%s/%s_CSI_sigma_%s_m%d_%s_weightlist.RDS", opt$plotfolder, opt$mode, "aic", opt$bmass, errstring))
+if(!externalweights) saveRDS(weightlist, file=outname("sigmaweights", NULL, errstring, "RDS"))

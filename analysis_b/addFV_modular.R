@@ -8,9 +8,9 @@ library("optparse")
 ## Adds the finite-volume systematic Delta_L(iz, sigma), determined on B48/B64/B96 by
 ## finitevolume_modular.R, to the HLT results of the C, D and E ensembles, which are all at the
 ## reference volume L* ~ 5.5 fm. As in arXiv:2504.06063, Sec. VIII.A, Delta_L is computed once and
-## reused at all lattice spacings. Input:  ..._boots_err_<error>.RDS of each ensemble,
-## output: ..._boots_err_<error>_FV.RDS next to it. Run after finitevolume_modular.R and before the
-## continuum limit, sigma limit and integral.
+## reused at all lattice spacings. Input:  ..._boots_err_<error>.RDS and ..._<error>.csv of each ensemble,
+## output: ..._boots_err_<error>_FV.RDS and ..._<error>_FV.csv next to them. Run after finitevolume_modular.R
+## and before the continuum limit, sigma limit and integral.
 
 if (TRUE) {
   # set option list
@@ -26,9 +26,7 @@ if (TRUE) {
     make_option(c("-s", "--subfolder"), type = "character", default = "-1",
                 help = "subfolder after ensemble/momentum with the chosen HLT results [default %default]"),
     make_option(c("-d", "--deltalfile"), type = "character", default = "-1",
-                help = "_deltaL.RDS written by finitevolume_modular.R; -1 uses its default location under --fvensemble [default %default]"),
-    make_option(c("-v", "--fvensemble"), type = "character", default = "cB211.07.Lstar",
-                help = "ensemble name used as --outensemble in finitevolume_modular.R [default %default]"),
+                help = "deltaL RDS written by finitevolume_modular.R; -1 uses its default location (--folder of finitevolume_modular.R) [default %default]"),
     make_option(c("-l", "--ensembles"), type = "character", default = "cC211.06.80,cD211.054.96,cE211.044.112",
                 help = "comma-separated ensembles to which Delta_L is added [default %default]"),
     make_option(c("-c", "--correlation"), type = "character", default = "full",
@@ -36,15 +34,15 @@ if (TRUE) {
     make_option(c("-b", "--bmass"), type = "integer", default = "-1",
                 help = "index for bmass [default %default]"),
     make_option(c("-e", "--error"), type = "character", default = "stat",
-                help = "errors included in data: stat or stat_HLT [default %default]")
+                help = "error tag of the HLT input: stat or stat_HLT; the output gets the tag plus FV [default %default]")
   )
   parser <- OptionParser(usage = "%prog [options]", option_list = option_list)
   args <- parse_args(parser, positional_arguments = 0)
   opt <- args$options
 }
 
-opt$error <- sub("^_", "", opt$error)  ## accept both "stat" and "_stat"
-stopifnot(opt$error %in% c("stat", "stat_HLT"))
+check_errtag(opt$error, c("stat", "HLT"))
+fvtag <- add_errcomp(opt$error, "FV")
 stopifnot(opt$kernel %in% c("sigmoid", "erf"))
 stopifnot(opt$correlation %in% c("full", "none"))
 if(opt$folder == "-1") stop("please set --folder")
@@ -79,15 +77,20 @@ noiselabels <- function(ens, iz, ieps) {
   labels
 }
 
+## folder of the plots, tables and Delta_L of finitevolume_modular.R (its default --plotfolder is its --folder)
+fvfolder <- opt$folder
+# Name of a file of the finite-volume study, <mode>_FV_<step>_k<kernel>_m<bmass>_<momentum>_err_<error>.<ext>,
+# as written by finitevolume_modular.R.
+fvname <- function(step, ext) {
+  result_name(fvfolder, opt$mode, "FV", step, paste0("k", opt$kernel), opt$bmass, opt$error, ext, extra=opt$momentum)
+}
+
 ## ---------------------------------------------------------------------------
 ## read Delta_L
 ## ---------------------------------------------------------------------------
 
-if(opt$deltalfile == "-1") {
-  opt$deltalfile <- sprintf("%s/%s/%s/%s/%s_FV_%s_m%d_%s_%s_deltaL.RDS", opt$folder, opt$fvensemble, opt$momentum,
-                            opt$subfolder, opt$mode, opt$kernel, opt$bmass, opt$momentum, opt$error)
-}
-if(!file.exists(opt$deltalfile)) stop("Delta_L file cannot be read: ", opt$deltalfile, "\n(run finitevolume_modular.R with the same options first)")
+if(opt$deltalfile == "-1") opt$deltalfile <- fvname("deltaL", "RDS")
+if(!file.exists(opt$deltalfile)) stop("Delta_L file cannot be read: ", opt$deltalfile, "\n(run finitevolume_modular.R with the same options first, or set --deltalfile)")
 fv <- readRDS(opt$deltalfile)
 deltaL <- fv$deltaL
 sigmafv <- fv$sigma
@@ -103,9 +106,8 @@ summary <- NULL
 for(ens in ensembles) {
   bootfile <- infile(ens, sprintf("_boots_err_%s.RDS", opt$error))
   if(!file.exists(bootfile)) stop("result file cannot be read: ", bootfile)
-  tabfile <- meantable_file(infile(ens, ""), opt$error)  ## table of the error string or without its last part
   boots <- readRDS(bootfile)
-  tab <- read.table(tabfile, header=T)
+  tab <- read.table(hlt_meantable(infile(ens, ""), opt$error), header=T)
 
   if(dim(boots)[1] < zmax + 1) stop(sprintf("%s: bootstrap array has %d iz entries, mode %s needs %d", ens, dim(boots)[1], opt$mode, zmax + 1))
   if(dim(boots)[2] != nsigma) stop(sprintf("%s: %d sigma values, Delta_L has %d", ens, dim(boots)[2], nsigma))
@@ -140,14 +142,15 @@ for(ens in ensembles) {
     }
   }
 
-  outfile <- infile(ens, sprintf("_boots_err_%s_FV.RDS", opt$error))
+  ## samples with Delta_L and the mean-value table under the tag with FV (the noise has zero mean)
+  outfile <- infile(ens, sprintf("_boots_err_%s.RDS", fvtag))
   saveRDS(bootsFV, outfile)
+  write.table(tab, infile(ens, sprintf("_%s.csv", fvtag)), row.names=FALSE)
   message("wrote ", outfile)
 }
 
 ## overview of the size of Delta_L relative to the existing error, per ensemble
-summaryfile <- sprintf("%s/%s/%s/%s/%s_addFV_%s_m%d_%s_%s.csv", opt$folder, opt$fvensemble, opt$momentum,
-                       opt$subfolder, opt$mode, opt$kernel, opt$bmass, opt$momentum, opt$error)
+summaryfile <- fvname("addFV", "csv")
 if(!is.null(summary)) {
   write.table(summary, summaryfile, row.names=FALSE)
   message("wrote ", summaryfile)

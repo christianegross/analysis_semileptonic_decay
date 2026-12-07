@@ -7,6 +7,10 @@ library("christianesfunctions")
 library("optparse")
 library("splines")
 
+## integral over omega^2 per ensemble (second step of the SIC chain). Reads the output of sigma_modular_SCI.R,
+##   <folder>/<mode>_SCI_sigma_s<kernel>_m<bmass>_err_<error>.{RDS,csv}
+## and writes per integration rule <mode>_SIC_integral_s<kernel>_i<rule>_m<bmass>_err_<tag>.{RDS,csv}
+## (ispline, itrap, isimpson, iavg) for tag = -e, and the average also for -e plus int.
 
 if (TRUE) {
   # set option list
@@ -14,19 +18,19 @@ if (TRUE) {
     make_option(c("-m", "--mode"), type = "character", default = "DG",
                 help = "mode: DG, DM, DM2 [default %default]"),
     make_option(c("-k", "--kernel"), type = "character", default = "aic",
-                help = "kernel [default %default]"),
+                help = "result of the sigma -> 0 limit: sigmoid, erf, comb, aic [default %default]"),
     make_option(c("-f", "--folder"), type = "character", default = "-1",
-                help = "folder with the output of sigma_modular_SCI.R (<ensemble>/analyse/tables_fourlatticespacings) [default %default]"),
+                help = "folder with the output of sigma_modular_SCI.R, <base>/<ensemble>/tables_fourlatticespacings with the long ensemble name [default %default]"),
     make_option(c("-p", "--plotfolder"), type = "character", default = "-1",
-                help = "folder where plots and tables are stored [default %default]"),
+                help = "folder where plots and tables are stored; -1 uses --folder [default %default]"),
     make_option(c("-b", "--bmass"), type = "integer", default = "-1",
                 help = "index for bmass [default %default]"),
     make_option(c("-e", "--error"), type = "character", default = "stat",
-                help = "errors included in data [default %default]"),
+                help = "error tag of the input: stat followed by any of HLT, FV, sig [default %default]"),
     make_option(c("-a", "--massfolder"), type = "character", default = "-1",
                 help = "location where data for mass is stored [default %default]"),
     make_option(c("-l", "--ensemble"), type = "character", default = "-1",
-                help = "ensemble that is analysed [default %default]"),
+                help = "ensemble that is analysed, long name (e.g. cB211.07.64); must be a folder name in --folder [default %default]"),
     make_option(c("--fse"), action = "store_true", default = FALSE,
                 help = "use the B result at L* (cB211.07.Lstar, finitevolume_modular.R) instead of B64; inputs and outputs of this chain are then in the subfolder Lstar [default %default]")
 
@@ -37,11 +41,25 @@ if (TRUE) {
 }
 
 
+errstring <- opt$error
+check_errtag(errstring, c("stat", "HLT", "FV", "sig"))
 ## an error tag with FV (finite-volume error) is only valid together with --fse
 check_error_fse(opt$error, opt$fse)
 ms <- mode_settings(opt$mode)
 modefolder <- ms$modefolder
 zmax <- ms$zmax
+stopifnot(opt$kernel %in% SIGMAMETHODS)
+stoken <- paste0("s", opt$kernel)
+
+## the ensemble is given by its long name, which must also name a folder in --folder (as written by sigma_modular_SCI.R)
+if(!(opt$ensemble %in% hlt_ensembles(opt$fse))) {
+  stop(sprintf("ensemble %s cannot be used %s --fse; allowed: %s", opt$ensemble, ifelse(opt$fse, "with", "without"),
+               paste(hlt_ensembles(opt$fse), collapse=", ")))
+}
+if(opt$folder == "-1") stop("please set --folder")
+if(!(opt$ensemble %in% strsplit(opt$folder, "/")[[1]])) {
+  stop(sprintf("--folder %s does not contain a folder named after the ensemble %s", opt$folder, opt$ensemble))
+}
 
 if(opt$plotfolder=="-1") opt$plotfolder <- opt$folder
 if(opt$massfolder=="-1") opt$massfolder <- opt$folder
@@ -50,29 +68,27 @@ opt$folder <- fse_folder(opt$folder, opt$fse)
 opt$plotfolder <- fse_folder(opt$plotfolder, opt$fse)
 dir.create(opt$plotfolder, showWarnings=FALSE, recursive=TRUE)
 
+## read in the output of sigma_modular_SCI.R
+inname <- function(ext) result_name(opt$folder, opt$mode, "SCI", "sigma", stoken, opt$bmass, errstring, ext)
+res <- read_result(inname("csv"))
+## the table of the chosen method must contain only rows of that method
+if(!all(res$kernel == opt$kernel)) stop("table ", inname("csv"), " contains rows of another sigma method")
+boot <- read_result(inname("RDS"))
+stopifnot(dim(boot)[1] == zmax+1)
+nboot <- dim(boot)[3]
 
-errstring <- opt$error
-
-## read in data
-if(file.exists(sprintf("%s/%s_SCI_sigma_m%d_%s.csv", opt$folder, opt$mode, opt$bmass, errstring))) {
-    res <- read.table(sprintf("%s/%s_SCI_sigma_m%d_%s.csv", opt$folder, opt$mode, opt$bmass, errstring), header=T)
-} else if (file.exists(sprintf("%s/%s_SCI_sigma_m%d_%s_smear.csv", opt$folder, opt$mode, opt$bmass, errstring))) {
-    res <- read.table(sprintf("%s/%s_SCI_sigma_m%d_%s_smear.csv", opt$folder, opt$mode, opt$bmass, errstring), header=T)
-} else stop("results table cannot be read")
-
-res <- res[res$kernel==opt$kernel, ]
 masses <- read.table(sprintf("%s/masseslimitsingle.csv", opt$massfolder), header=T)
 ## the B result at L* has no own entry: its meson masses are taken from cB211.07.64
 massensemble <- ifelse(opt$ensemble == "cB211.07.Lstar" && !("cB211.07.Lstar" %in% masses$ensemble), "cB211.07.64", opt$ensemble)
 masses <- masses[masses$ensemble==massensemble, ]
 if(nrow(masses) == 0L) stop("no masses for ensemble ", massensemble, " in masseslimitsingle.csv")
 resint <- data.frame(iz=c(), int=c(), dint=c(), dsys=c(), pull=c(), type=c())
-boot <- readRDS(sprintf("%s/%s_SCI_sigma_%s_m%d_%s.RDS", opt$folder, opt$mode, opt$kernel, opt$bmass, errstring))
-stopifnot(dim(boot)[1] == zmax+1)
-nboot <- dim(boot)[3]
 bsint <- array(NA, dim=c(5, zmax+2, nboot))
 
-pdf(sprintf("%s/%s_SIC_integral_%s_m%d_%s.pdf", opt$plotfolder, opt$mode, opt$kernel, opt$bmass, errstring), title="")
+# Name of an output file of this script: <mode>_SIC_integral_s<kernel>[_<itoken>]_m<bmass>_err_<tag>.<ext>.
+outname <- function(itoken, tag, ext) result_name(opt$plotfolder, opt$mode, "SIC", "integral", c(stoken, itoken), opt$bmass, tag, ext)
+
+pdf(outname(NULL, errstring, "pdf"), title="")
 
 grid <- omega2_grid(masses$M_F[opt$bmass], masses$M_I[opt$bmass])
 xval <- grid$xval
@@ -82,7 +98,7 @@ for(iz in 0:zmax) {
   ## set boundaries, integral points
 
   ## one value per momentum, in the order of THETAS (as xval and the bootstrap samples)
-  yval <- c(0, sapply(thetas, function(th) pick_one(res, res$mass==opt$bmass & res$iz==iz & res$theta==th & res$kernel==opt$kernel, "rho")))
+  yval <- c(0, sapply(thetas, function(th) pick_one(res, res$mass==opt$bmass & res$iz==iz & res$theta==th, "rho")))
 
   bsamples <- array(NA, dim=c(nboot, 11))
   bsamples[, 1] <- 0
@@ -102,7 +118,7 @@ for(iz in 0:zmax) {
 ## set boundaries, integral points
 
 ## sum over all Z per momentum, in the order of THETAS
-yval <- c(0, sapply(thetas, function(th) sum(sapply(0:zmax, function(iz) pick_one(res, res$mass==opt$bmass & res$iz==iz & res$theta==th & res$kernel==opt$kernel, "rho")))))
+yval <- c(0, sapply(thetas, function(th) sum(sapply(0:zmax, function(iz) pick_one(res, res$mass==opt$bmass & res$iz==iz & res$theta==th, "rho")))))
 bsamples <- array(NA, dim=c(nboot, 11))
 bsamples[, 1] <- 0
 bsamples[, 2:11] <- t(apply(boot, c(2, 3), sum))
@@ -118,11 +134,8 @@ bsint[5, zmax+2, ] <- intres$boots[4, ] + sysnoise(nboot, intres$dsys, c(opt$mod
 ## as the P_FSE page of finitevolume_modular.R
 pullrows <- resint[resint$type == "average", ]
 plot_pull_summary(pullrows$pull, pullrows$iz, pullrows$type,
-                  main=sprintf("%s SIC integral %s m%d %s: pull between integration rules", opt$mode, opt$kernel, opt$bmass, errstring))
+                  main=sprintf("%s SIC integral %s %s m%d %s: pull between integration rules", opt$mode, opt$ensemble, stoken, opt$bmass, errstring))
 dev.off()
 
-## save results
-write.table(resint, sprintf("%s/%s_SIC_integral_%s_m%d_%s_int.csv", opt$plotfolder, opt$mode, opt$kernel, opt$bmass, errstring), row.names=F)
-saveRDS(bsint[1:3,,], sprintf("%s/%s_SIC_integral_%s_m%d_%s_all.RDS", opt$plotfolder, opt$mode, opt$kernel, opt$bmass, errstring))
-saveRDS(bsint[5,,], sprintf("%s/%s_SIC_integral_%s_m%d_%s_int.RDS", opt$plotfolder, opt$mode, opt$kernel, opt$bmass, errstring))
-saveRDS(bsint[4,,], sprintf("%s/%s_SIC_integral_%s_m%d_%s.RDS", opt$plotfolder, opt$mode, opt$kernel, opt$bmass, errstring))
+## save results: one file per rule (ispline, itrap, isimpson, iavg) under the input tag, the average also with int
+save_integrals(bsint, resint, outname, errstring)

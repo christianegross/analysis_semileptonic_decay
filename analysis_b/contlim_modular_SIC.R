@@ -5,6 +5,11 @@ source(file.path(if(length(scriptfile) == 1L) dirname(normalizePath(scriptfile))
 
 library("optparse")
 
+## continuum limit of the integrals (last step of the SIC chain). Reads
+##   <folder>/<ensemble>/<subfolder>/<mode>_SIC_integral_s<kernel>_i<rule>_m<bmass>_err_<error>.{RDS,csv}
+## of every ensemble and writes the AIC average (caic3/caic4) and the linear fit through the three coarsest
+## spacings (clin3) as <mode>_SIC_contlim_s<kernel>_i<rule>_c<..>_m<bmass>_err_<tag>.{RDS,csv} for tag = -e and -e plus cont.
+## The integration systematic is selected with -e (tag with int, only for -i avg).
 
 if (TRUE) {
   # set option list
@@ -12,21 +17,21 @@ if (TRUE) {
     make_option(c("-m", "--mode"), type = "character", default = "DG",
                 help = "mode: DG, DM, DM2 [default %default]"),
     make_option(c("-k", "--kernel"), type = "character", default = "aic",
-                help = "kernel [default %default]"),
-    make_option(c("-i", "--integraltype"), type = "character", default = "averagewithsyserr",
-                help = "type of integral [default %default]"),
+                help = "result of the sigma -> 0 limit: sigmoid, erf, comb, aic [default %default]"),
+    make_option(c("-i", "--integraltype"), type = "character", default = "avg",
+                help = "integration rule: spline, trap, simpson, avg (average of the three) [default %default]"),
     make_option(c("-f", "--folder"), type = "character", default = "-1",
-                help = "folder with results [default %default]"),
-    make_option(c("-s", "--subfolder"), type = "character", default = "analyse/tables",
-                help = "subfolder with results after ensemble specification [default %default]"),
+                help = "base folder with one folder per ensemble, named with the long ensemble name (e.g. cB211.07.64) [default %default]"),
+    make_option(c("-s", "--subfolder"), type = "character", default = "tables_fourlatticespacings",
+                help = "subfolder after <folder>/<ensemble> with the output of integral_modular_SIC.R [default %default]"),
     make_option(c("-p", "--plotfolder"), type = "character", default = "-1",
-                help = "folder where plots and tables are stored [default %default]"),
+                help = "folder where plots and tables are stored; -1 uses --folder [default %default]"),
     make_option(c("-b", "--bmass"), type = "integer", default = "-1",
                 help = "index for bmass [default %default]"),
     make_option(c("-e", "--error"), type = "character", default = "stat",
-                help = "errors included in data [default %default]"),
+                help = "error tag of the input: stat followed by any of HLT, FV, sig, int (int only with -i avg) [default %default]"),
     make_option(c("-n", "--nspacings"), type = "integer", default = 3,
-                help = "number of lattice spacings: 3 (B64, C80, D96) or 4 (+ E112) [default %default]"),
+                help = "number of lattice spacings of the AIC average: 3 (cB211.07.64, cC211.06.80, cD211.054.96) or 4 (+ cE211.044.112) [default %default]"),
     make_option(c("--fse"), action = "store_true", default = FALSE,
                 help = "use the B result at L* (cB211.07.Lstar, finitevolume_modular.R) instead of B64; inputs and outputs of this chain are then in the subfolder Lstar [default %default]")
 
@@ -39,51 +44,37 @@ stopifnot(opt$nspacings %in% c(3, 4))
 nspacings <- opt$nspacings
 
 errstring <- opt$error
+errparts <- check_errtag(errstring, c("stat", "HLT", "FV", "sig", "int"))
 ## an error tag with FV (finite-volume error) is only valid together with --fse
 check_error_fse(opt$error, opt$fse)
 ms <- mode_settings(opt$mode)
 modefolder <- ms$modefolder
 zmax <- ms$zmax
+stopifnot(opt$kernel %in% SIGMAMETHODS)
+itoken <- integral_token(opt$integraltype)
+## the integration systematic exists only for the average of the three rules
+if("int" %in% errparts && itoken != "iavg") stop("the error tag contains int, which exists only for -i avg")
+choicesin <- c(paste0("s", opt$kernel), itoken)
 
-integraltypes <- c("spline", "trapezoidal", "simpson", "average", "averagewithsyserr")
-stopifnot(opt$integraltype %in% integraltypes)
+aictoken <- paste0("caic", nspacings)  ## AIC average with nspacings spacings
 
-## the results for integraltypes spline, trapezoid and simpson are stored together, so have to be extracted differently;
-## "average" reads the averaged samples without, "averagewithsyserr" those with the integration systematic (_int.RDS)
-additionalint <- opt$integraltype %in% c("spline", "trapezoidal", "simpson")
-if(grepl("int", errstring)) stop("select the integration systematic with -i averagewithsyserr, not via -e")
-rdssuffix <- ifelse(opt$integraltype=="averagewithsyserr", "_int", "")
-nsptag <- paste0("nsp", nspacings)  ## number of lattice spacings, part of all output file names
-
-## with --fse the B results are those at L* (folder BLstar) and all inputs and outputs are in the
-## subfolder Lstar of the usual folders
-ensembles <- short_ensembles(opt$fse)[1:nspacings]
+## folders carry the long ensemble names (as the HLT results); with --fse the B results are those at
+## L* (cB211.07.Lstar) and all inputs and outputs are in the subfolder Lstar of the usual folders
+ensembles <- hlt_ensembles(opt$fse)[1:nspacings]
+if(opt$folder == "-1") stop("please set --folder")
+if(opt$plotfolder == "-1") opt$plotfolder <- opt$folder
 opt$subfolder <- fse_folder(opt$subfolder, opt$fse)
 opt$plotfolder <- fse_folder(opt$plotfolder, opt$fse)
 dir.create(opt$plotfolder, showWarnings=FALSE, recursive=TRUE)
 afm <- afmall[1:nspacings]
 dafm <- dafmall[1:nspacings]
 
-## read bootstrap samples (iz, boot), ordered coarse -> fine
-if(additionalint) {
-  data <- lapply(ensembles, function(ens) readRDS(sprintf("%s/%s/%s/%s_SIC_integral_%s_m%d_%s_all.RDS", opt$folder, ens, opt$subfolder, opt$mode, opt$kernel, opt$bmass, errstring))[which(opt$integraltype==integraltypes),,])
-} else {
-  data <- lapply(ensembles, function(ens) readRDS(sprintf("%s/%s/%s/%s_SIC_integral_%s_m%d_%s%s.RDS", opt$folder, ens, opt$subfolder, opt$mode, opt$kernel, opt$bmass, errstring, rdssuffix)))
-}
+## read bootstrap samples (iz, boot) and mean-value tables of the chosen rule, ordered coarse -> fine
+inname <- function(ens, ext) result_name(file.path(opt$folder, ens, opt$subfolder), opt$mode, "SIC", "integral", choicesin, opt$bmass, errstring, ext)
+data <- lapply(ensembles, function(ens) read_result(inname(ens, "RDS")))
+tables <- lapply(ensembles, function(ens) read_result(inname(ens, "csv")))
 nboot <- dim(data[[1]])[2]
 for(d in data) stopifnot(nboot == dim(d)[2])
-
-## table with mean values only has type average with stat and sys error, no separate line for sys.
-tableintegral <- opt$integraltype
-if(opt$integraltype=="averagewithsyserr") tableintegral <- "average"
-
-tablefile <- function(ens, suffix) sprintf("%s/%s/%s/%s_SIC_integral_%s_m%d_%s%s.csv", opt$folder, ens, opt$subfolder, opt$mode, opt$kernel, opt$bmass, errstring, suffix)
-if(all(file.exists(sapply(ensembles, tablefile, suffix="")))) {
-  tables <- lapply(ensembles, function(ens) read.table(tablefile(ens, ""), header=T))
-} else if(all(file.exists(sapply(ensembles, tablefile, suffix="_int")))) {
-  tables <- lapply(ensembles, function(ens) read.table(tablefile(ens, "_int"), header=T))
-} else stop("results table cannot be read")
-tables <- lapply(tables, function(tab) tab[tab$type==tableintegral, ])
 
 reslist <- list()
 reslistlinear <- list()
@@ -91,15 +82,19 @@ reslistsys <- list()
 reslistlinearsys <- list()
 restable <- data.frame(iz=c(), rho=c(), drho=c(), dsys=c(), dtot=c(), pull=c(), cutoff=c(), extrapolation=c())
 
-pdf(sprintf("%s/%s_SIC_contlimit_%s_%s_m%d_%s_%s.pdf", opt$plotfolder, opt$mode, opt$kernel, opt$integraltype, opt$bmass, errstring, nsptag))
+# Name of an output file of this script: <mode>_SIC_contlim_s<kernel>_i<rule>_<ctoken>_m<bmass>_err_<tag>.<ext>.
+outname <- function(ctoken, tag, ext) result_name(opt$plotfolder, opt$mode, "SIC", "contlim", c(choicesin, ctoken), opt$bmass, tag, ext)
 
-afmbootsamples <- parametric.bootstrap(nboot, afm, dafm, 1234)^2
+pdf(outname(aictoken, errstring, "pdf"))
+
+afmbootsamples <- afm2_bootsamples(nboot, nspacings)
 models <- contlim_models(afm^2)
 linmodel <- linear3_model(afm^2)
 for(iz in 0:(zmax+1)) {
 
   boots <- array(c(sapply(data, function(d) d[iz+1, ]), afmbootsamples), dim=c(nboot, 2*nspacings))
-  y <- sapply(tables, function(tab) pick_one(tab, tab$iz==iz, "int"))
+  y <- mapply(function(tab, ens) pick_one(tab, tab$iz==iz, "int", label=sprintf("%s iz %d", ens, iz)),
+              tables, ensembles, USE.NAMES=FALSE)
   check_boot_mean(y, boots[, 1:nspacings], sprintf("iz %d (%s)", iz, paste(ensembles, collapse=", ")))
   dy <- apply(boots[, 1:nspacings], 2, sd, na.rm=TRUE)
 
@@ -121,12 +116,9 @@ for(iz in 0:(zmax+1)) {
 }
 ## summary page: pull factors of all results (as the P_FSE page of finitevolume_modular.R)
 plot_pull_summary(restable$pull, restable$iz, restable$extrapolation,
-                  main=sprintf("%s SIC contlimit %s %s m%d %s %s: pull of the extrapolation vs finest spacing", opt$mode, opt$kernel, opt$integraltype, opt$bmass, errstring, nsptag))
+                  main=sprintf("%s SIC contlimit %s m%d %s %s: pull of the extrapolation vs finest spacing", opt$mode, paste(choicesin, collapse=" "), opt$bmass, errstring, aictoken))
 dev.off()
 
-outname <- function(suffix) sprintf("%s/%s_SIC_contlimit_%s_%s_m%d_%s_%s_%s", opt$plotfolder, opt$mode, opt$kernel, opt$integraltype, opt$bmass, errstring, nsptag, suffix)
-saveRDS(object=reslist,          file=outname("AIC.RDS"))
-saveRDS(object=reslistlinear,    file=outname("linear.RDS"))
-saveRDS(object=reslistsys,       file=outname("cont_AIC.RDS"))
-saveRDS(object=reslistlinearsys, file=outname("cont_linear.RDS"))
-write.table(restable,            file=outname("cont.csv"))
+## AIC average (caic3/caic4) and linear fit (clin3), each under the input tag and under the tag plus cont
+save_contlim(reslist, reslistsys, reslistlinear, reslistlinearsys, restable,
+             function(ctoken, tag, ext) outname(ctoken, tag, ext), aictoken, errstring)

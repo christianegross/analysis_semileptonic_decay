@@ -27,21 +27,21 @@ if (TRUE) {
     make_option(c("-s", "--subfolder"), type = "character", default = "-1",
                 help = "subfolder after ensemble/momentum with the chosen HLT results [default %default]"),
     make_option(c("-p", "--plotfolder"), type = "character", default = "-1",
-                help = "folder where plots and tables are stored; -1 uses the output folder of the L* results [default %default]"),
+                help = "folder where plots, tables and Delta_L are stored; -1 uses --folder [default %default]"),
     make_option(c("-o", "--outensemble"), type = "character", default = "cB211.07.Lstar",
                 help = "ensemble name under which the results at L* are stored [default %default]"),
     make_option(c("-b", "--bmass"), type = "integer", default = "-1",
                 help = "index for bmass [default %default]"),
     make_option(c("-e", "--error"), type = "character", default = "stat",
-                help = "errors included in data: stat or stat_HLT [default %default]")
+                help = "error tag of the HLT input: stat or stat_HLT; the output gets this tag and the tag plus FV [default %default]")
   )
   parser <- OptionParser(usage = "%prog [options]", option_list = option_list)
   args <- parse_args(parser, positional_arguments = 0)
   opt <- args$options
 }
 
-opt$error <- sub("^_", "", opt$error)  ## accept both "stat" and "_stat"
-stopifnot(opt$error %in% c("stat", "stat_HLT"))
+check_errtag(opt$error, c("stat", "HLT"))
+fvtag <- add_errcomp(opt$error, "FV")
 stopifnot(opt$kernel %in% c("sigmoid", "erf"))
 if(opt$folder == "-1") stop("please set --folder")
 if(opt$subfolder == "-1") stop("please set --subfolder")
@@ -107,8 +107,8 @@ for(ens in ensembles) {
   f <- infile(ens, sprintf("_boots_err_%s.RDS", opt$error))
   if(!file.exists(f)) stop("result file cannot be read: ", f)
 }
-## mean values from the table that belongs to the error string (or to the error string without its last part)
-tables <- lapply(ensembles, function(ens) read.table(meantable_file(infile(ens, ""), opt$error), header=T))
+## mean values from the table of the error tag
+tables <- lapply(ensembles, function(ens) read.table(hlt_meantable(infile(ens, ""), opt$error), header=T))
 data <- lapply(ensembles, function(ens) readRDS(infile(ens, sprintf("_boots_err_%s.RDS", opt$error))))
 names(tables) <- names(data) <- ensembles
 
@@ -158,9 +158,12 @@ for(iz in 0:zmax) {
 
 outfolder <- sprintf("%s/%s/%s/%s", opt$folder, opt$outensemble, opt$momentum, opt$subfolder)
 dir.create(outfolder, showWarnings=FALSE, recursive=TRUE)
-if(opt$plotfolder == "-1") opt$plotfolder <- outfolder
+if(opt$plotfolder == "-1") opt$plotfolder <- opt$folder
 dir.create(file.path(opt$plotfolder, "fits"), showWarnings=FALSE, recursive=TRUE)
-outbase <- sprintf("%s/%s_FV_%s_m%d_%s_%s", opt$plotfolder, opt$mode, opt$kernel, opt$bmass, opt$momentum, opt$error)
+## plots, tables and Delta_L: <mode>_FV_<step>_k<kernel>_m<bmass>_<momentum>_err_<error>.<ext>
+fvname <- function(step, ext, folder=opt$plotfolder, extra=NULL) {
+  result_name(folder, opt$mode, "FV", step, paste0("k", opt$kernel), opt$bmass, opt$error, ext, extra=c(opt$momentum, extra))
+}
 
 ## ---------------------------------------------------------------------------
 ## interpolation to L* for every iz and sigma
@@ -171,7 +174,7 @@ bootsLstar_FV <- array(NA, dim=dim(data[[1]]))   ## same plus Delta_L (B96 compa
 deltaL <- array(NA, dim=c(zmax+1, nsigma))       ## Delta_L(iz, isigma), to be reused at C, D, E
 restable <- NULL
 
-pdf(paste0(outbase, ".pdf"), title="")
+pdf(fvname("finitevolume", "pdf"), title="")
 for(iz in 0:zmax) {
   for(ieps in 0:(nsigma-1)) {
     rows <- lapply(ensembles, function(ens) getrow(tables[[ens]], iz, ieps, ens))
@@ -225,8 +228,7 @@ for(iz in 0:zmax) {
       rho_B48=y[1], drho_B48=dy[1], rho_B64=y[2], drho_B64=dy[2], rho_B96=y[3], drho_B96=dy[3]))
     saveRDS(list(fitlin=fitlin, rhoquad=rhoquad, bootquad=bootquad, pull_interp=pullinterp, dsys_interp=dsysinterp,
                  pullFSE=pullFSE, deltaL=deltaLval),
-            sprintf("%s/fits/%s_FV_%s_m%d_%s_%s_iz%d_isigma%d_fits.RDS", opt$plotfolder, opt$mode, opt$kernel,
-                    opt$bmass, opt$momentum, opt$error, iz, ieps))
+            fvname("fits", "RDS", folder=file.path(opt$plotfolder, "fits"), extra=c(paste0("iz", iz), paste0("isigma", ieps))))
 
     ## plot: data vs L, linear fit with band, quadratic curve with band, result at L*
     Lgrid <- seq(min(Lfm) - 0.2, max(Lfm) + 0.2, length.out=100)
@@ -273,16 +275,15 @@ if(is.null(restable)) stop("no results at L* computed")
 ## ---------------------------------------------------------------------------
 
 ## Delta_L table and array (iz, isigma) for later use at the C, D and E spacings
-write.table(restable, paste0(outbase, ".csv"), row.names=FALSE)
-saveRDS(list(deltaL=deltaL, sigma=sigmagrid, Lstar=Lstar), paste0(outbase, "_deltaL.RDS"))
+write.table(restable, fvname("finitevolume", "csv"), row.names=FALSE)
+saveRDS(list(deltaL=deltaL, sigma=sigmagrid, Lstar=Lstar), fvname("deltaL", "RDS"))
 
-## results at L* in the layout of the HLT results, so the sigma/contlim/integral scripts can read them
-## as ensemble <outensemble>: -e <error> without and -e <error>_FV with the finite-volume systematic
+## results at L* in the layout of the HLT results, so the sigma/contlim scripts can read them as ensemble
+## <outensemble>: tag <error> without and <error>_FV with the finite-volume systematic, each with its
+## mean-value table (identical central values, the noise has zero mean)
 saveRDS(bootsLstar, infile(opt$outensemble, sprintf("_boots_err_%s.RDS", opt$error)))
-saveRDS(bootsLstar_FV, infile(opt$outensemble, sprintf("_boots_err_%s_FV.RDS", opt$error)))
-## mean-value table with the error tag; the later scripts pick it with meantable_file (for -e <error>_FV
-## they fall back to _<error>.csv, the FV noise has zero mean); the untagged file is written from the stat run only
+saveRDS(bootsLstar_FV, infile(opt$outensemble, sprintf("_boots_err_%s.RDS", fvtag)))
 write.table(restable, infile(opt$outensemble, sprintf("_%s.csv", opt$error)), row.names=FALSE)
-if(opt$error == "stat") write.table(restable, infile(opt$outensemble, ".csv"), row.names=FALSE)
+write.table(restable, infile(opt$outensemble, sprintf("_%s.csv", fvtag)), row.names=FALSE)
 
 message(sprintf("wrote results at L* = %.1f fm to %s and plots/tables to %s", Lstar, outfolder, opt$plotfolder))

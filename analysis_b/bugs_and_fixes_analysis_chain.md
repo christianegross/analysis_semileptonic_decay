@@ -1,8 +1,10 @@
 # Analysis chain (CSI / SCI / SIC): bugs found, possible causes, fixes
 
-Status: 30 Nov 2026. All bugs below are fixed in the current project versions of
-`contlim_modular_*.R`, `sigma_modular_{CSI,SCI}.R`, `integral_modular_*.R`,
-`plot_rfacts_chosen.R` and `split_combined_rfact_tables.R`.
+Status: 7 Dec 2026. Sections 1–13 document the state up to 7 Dec 2026 (morning). **Section 14 (review of 7 Dec 2026)
+replaces the file and folder names of sections 4, 9, 12 and 13**: all result files after the HLT step now follow one
+naming scheme with an error tag, the SCI/SIC folders use the long ensemble names, `meantable_file`, `short_ensembles`
+and `contlim_choice` no longer exist (full list of removed and changed options and functions in 14.6).
+Rerun everything after the HLT step.
 
 ## 1. Continuum-limit scripts (`contlim_modular_CSI/SCI/SIC.R`)
 
@@ -45,7 +47,7 @@ Status: 30 Nov 2026. All bugs below are fixed in the current project versions of
 | I3 | `integral_CSI` computed `weightlist` for external weights but never saved it; the pull ignored external weights. | `-w` could never be used with a file from this script; pull and dsys could refer to different method pairs. | Feature started but not finished. Now saved as `..._weightlist.RDS`. |
 | I4 | Bootstrap arrays fixed to 1000 samples; debug `print`s in `integral_CSI`. | Breaks for other `nboot`; noisy logs. | Hard-coded constant. |
 
-## 4. New options and file names
+## 4. New options and file names (superseded by section 14)
 
 - `contlim_modular_*.R`: `-n 3|4` (default 3). All output names carry `_nsp3` / `_nsp4`, e.g.
   `DG_SCI_contlimit_aic_m1_stat_nsp4_AIC.RDS`. The `_linear` files are always the fit through B, C, D.
@@ -145,7 +147,7 @@ dsys = 0.02·erf(√2) = 0.0191 as expected; all 6 kernel pages drawn; a deleted
 name; seeds differ for B48/B64/B96, other momenta, masses and modes; the split writes the files without the
 ensemble column and stops on an ensemble mismatch. `chosenDGarray` and `addsyshltDGarray` were not tested.
 
-## 9. Finite-size switch `--fse` and common helper file (added 30 Nov 2026, evening)
+## 9. Finite-size switch `--fse` and common helper file (added 30 Nov 2026, evening; folder names superseded by section 14)
 
 **`--fse`** (flag, default off) in all `contlim_`, `sigma_` and `integral_modular_*.R`: the B spacing is the result
 interpolated to L* by `finitevolume_modular.R` (ensemble `cB211.07.Lstar`) instead of B64. The choice is not part of
@@ -235,3 +237,181 @@ the results at L* and the `_FV` files with this pattern. `plot_rfacts_chosen.R` 
 `split_combined_rfact_tables.R` (writes `rfact_...` tables) do not build these names and are unchanged.
 Existing HLT result files named `chosen_BJnu...` have to be renamed (or rewritten with `-b`) to `chosen_sigmoid_BJnu...`.
 Test: DG chains with and without `--fse` on renamed inputs give bit-identical results; DM2 reads `_DM2chosen_sigmoid_BJnu...`.
+
+## 13. Means and samples from the same run, zero-mean systematic noise (added 7 Dec 2026; `meantable_file` replaced in section 14)
+
+See `open_checks_mean_vs_error.md` (status section) for details.
+
+- `meantable_file(base, error)`: mean-value tables of HLT results are taken for the error string, falling back to the
+  error string without its last part (`stat_HLT_FV` → `stat_HLT`, `stat` → untagged); otherwise the run stops.
+  Fixes the L* case where `stat_HLT` samples were combined with the `stat` central values.
+  `plot_rfacts_chosen.R` writes `<basename>_stat.csv` and `<basename>_stat_HLT.csv`.
+- `check_boot_mean`: stops if a central value and the mean of its bootstrap samples differ by more than 1 %
+  (`MEANTOL`), at every place where values and samples are read together.
+- `sysnoise` subtracts the sample mean of the drawn noise, so adding a systematic error leaves the mean of the samples
+  exactly unchanged (before: shift ≈ dsys/√nboot). Changes all smeared samples; rerun the chain.
+
+Test: DG chains with and without `--fse`: central values and unsmeared samples unchanged; smeared samples have exactly
+the mean of the unsmeared ones and the same standard deviation as before; a table changed by 5 % at one point stops
+`sigma_modular_SCI.R` with the point named; `stat_FV` with neither `_stat_FV.csv` nor `_stat.csv` stops listing both.
+
+## 14. Review of 7 Dec 2026: error propagation, file names, robustness
+
+Independent review of all 13 R files (done without reading this file or `open_checks_mean_vs_error.md` first),
+then fixes agreed with the user. Changed: `analysis_helpers.R`, `finitevolume_modular.R`, `addFV_modular.R`,
+`sigma_modular_SCI/CSI.R`, `contlim_modular_SCI/SIC/CSI.R`, `integral_modular_SCI/SIC/CSI.R`.
+Unchanged: `plot_rfacts_chosen.R`, `split_combined_rfact_tables.R` (HLT layout kept).
+
+### 14.1 Mean vs error: summary of the checks (from `open_checks_mean_vs_error.md`, updated)
+
+- Done before 7 Dec (section 13): mean-value tables per error tag, `check_boot_mean` wherever a value and its samples
+  are read together, zero-mean `sysnoise`, Delta_L in `addFV_modular.R` confirmed zero-mean.
+- New on 7 Dec:
+  - The fallback of `meantable_file` is gone; `hlt_meantable(base, tag)` takes exactly `<base>_<tag>.csv`.
+    `finitevolume_modular.R` and `addFV_modular.R` now also write the `_<tag>_FV.csv` tables, so every bootstrap
+    file has its own table. After the HLT step, every step writes its table under both output tags (identical
+    central values), so means and samples are always read from files of the same tag.
+  - `check_boot_mean` now also stops on non-finite central values or bootstrap means. Before, NA passed silently
+    because `which()` drops NA (`colMeans(..., na.rm=TRUE)` of an all-NA column is NaN).
+- Still open: `addsyshltDGarray` not inspected; the 1 % criterion is relative to the central value (spurious stops
+  for ρ ≈ 0, too loose for precise data; an absolute criterion in units of the error would be better); old
+  implementations not checked.
+
+### 14.2 Issues found and fixed
+
+| # | Issue | Effect | Fix |
+|---|---|---|---|
+| R1 | Every step wrote its result with and without its systematic (`_smear`, `cont_*`, `_int`), but the next step always read the version without it. The σ systematic could only be picked up in SCI/SIC through the accidental `-e stat_smear`; in CSI not at all (`stat_lin3_smear` written, `stat_smear_lin3` built by the reader); the continuum systematic never in SCI/CSI (`cont_` sits after the nsp field). | Final SCI and CSI results contained only the integration systematic, SIC the integration and continuum systematic; the σ → 0 systematic was in none. The three orderings had different error budgets. | New naming scheme (14.3) with the error tag as the only field that carries errors; every step reads exactly the `-e` tag and writes under the tag and the tag plus its own component. |
+| R2 | A failed linear continuum fit returned the placeholder `t0 = 0, se = 0, t = 0`, which `contlim_results` used without checking `failed`. | ρ = 0 ± 0 passed on (with `lin3` as default) with only a warning. | Placeholder is NA; `contlim_aic_average` averages only successful fits; NA linear result without calling `rnorm` with sd = NA; `check_boot_mean` stops on non-finite values in the next script. |
+| R3 | Same contlim `clin3` result from `-n 3` and `-n 4` runs used parametric a² samples of 3 or 4 spacings. | `clin3` could differ slightly between the two runs (depends on how `parametric.bootstrap` fills the matrix). | `afm2_bootsamples`: always draws all four spacings and cuts. |
+| R4 | `contlim_modular_SCI.R` and `contlim_modular_CSI.R` selected table rows with `tab$rho[...]` (also `eps`, `mass` in CSI). | A missing or duplicated row (e.g. skipped by `plot_rfacts_chosen.R`) gave a list/matrix and an unclear error. | `pick_one` with a new `label` argument naming ensemble, momentum, iz, σ; `sigma_modular_CSI.R` stops on duplicated σ entries. |
+| R5 | SCI/SIC folders used short names (B64, BLstar, C80, …) while the rest of the chain used long names; no check that `--folder` matched `--ensemble`. | Wrong ensemble folder possible without error. | Long names everywhere (`hlt_ensembles`); `short_ensembles` removed; `sigma_modular_SCI.R` stops if `--folder` does not end in `--ensemble`, `integral_modular_SIC.R` if no path component equals it. Rename existing folders. |
+| R6 | Default paths did not match along the chain: `contlim_SIC` read `analyse/tables` but results were in `analyse/tables_fourlatticespacings`; the contlim scripts wrote to a folder literally named `-1` without `-p`; `addFV` missed the Δ_L file if `finitevolume` ran with `-p`. | Runs failed or wrote to unexpected places with default options. | `--plotfolder` defaults to `--folder` in every script; `sigma_SCI` writes `<folder>/tables_fourlatticespacings`, the contlim scripts read `tables_fourlatticespacings` by default; `addFV` looks for Δ_L in its `--folder` (the default of `finitevolume`); `--fvensemble` removed. |
+| R7 | `cont.csv` written with row names. | Inconsistent tables (readable, since all readers use `header=T`). | `row.names=FALSE` everywhere. |
+| R8 | σ fit files named `..._sigma_sigmoid_...` contained all fits; integral `_all.RDS` bundled three rules. | Misleading names. | `..._sigmafits_..._th<θ>_iz<iz>_err_<tag>.RDS`; one file per integration rule. |
+| R9 | `-w` meant AIC weights in `sigma_CSI` but the rule pair of the integration systematic in `integral_CSI`; external runs of `integral_CSI` overwrote the normal output. | Wrong file passed silently (fractional indices). | `integral_CSI` uses `-x/--sysindexlist`; external choices get `-ext` tokens (`saic-ext`, `iavg-ext`). |
+| R10 | `THETAS` and the hard-coded 11 grid points of the integral scripts can diverge. | 5 momenta would be silently recycled into 10 columns. | Warning in `omega2_grid` if `THETAS` has ≠ 10 different values (hard-coded `11` still there, see 14.4). |
+
+### 14.3 File-name scheme (clean break, rerun everything after the HLT step)
+
+```
+<mode>_<chain>_<step>_<choices>_m<bmass>[_<extra>]_err_<errtag>.<RDS|csv|pdf>
+```
+
+- **errtag**: `stat` followed by any of `HLT`, `FV`, `sig` (σ → 0), `cont` (continuum), `int` (integration), always in
+  this order (`check_errtag`, `add_errcomp`). The same tag means the same error budget in all chains; the complete
+  budget is `stat_HLT_FV_sig_cont_int`.
+- **choices** (chain order): `k<kernel>` (HLT kernel), `s<method>` (`ssigmoid`, `serf`, `scomb`, `saic`),
+  `c<extrapolation>` (`caic4`, `caic3`, `clin3`), `i<rule>` (`ispline`, `itrap`, `isimpson`, `iavg`); `-ext` for external
+  weights or rule choices. The contlim scripts always write `caic<n>` and `clin3`.
+- Each script checks that `-e` only contains components its upstream steps provide, and writes under `-e` and
+  `-e` plus its own component (tables identical). The integration systematic exists only for `iavg`.
+- HLT files keep `<stem>_m<m>_<th>_ik0_boots_err_<tag>.RDS` / `..._ik0_<tag>.csv`; `finitevolume`/`addFV` add `FV`.
+
+| Chain | Steps (options) | Final file with all errors |
+|---|---|---|
+| SCI | `sigma_SCI` (per ensemble) → `contlim_SCI -e .._sig` → `integral_SCI -e .._sig_cont -c ..` | `<mode>_SCI_integral_saic_caic4_iavg_m1_err_stat_HLT_FV_sig_cont_int` |
+| SIC | `sigma_SCI` → `integral_SIC -e .._sig` (per ensemble) → `contlim_SIC -e .._sig_int -i avg` | `<mode>_SIC_contlim_saic_iavg_caic4_m1_err_stat_HLT_FV_sig_cont_int` |
+| CSI | `contlim_CSI` (per kernel, momentum) → `sigma_CSI -e .._cont -c ..` → `integral_CSI -e .._sig_cont` | `<mode>_CSI_integral_caic4_saic_iavg_m1_err_stat_HLT_FV_sig_cont_int` |
+
+### 14.4 Found but not changed (open)
+
+| # | Issue | Comment |
+|---|---|---|
+| O1 | Systematic noise is drawn independently per σ, momentum, kernel and iz. | Treated like statistical scatter in the σ fit; partly cancels (≈ 1/√N) in the ω² integral and the sum over Z, so the integrated systematic is underestimated. Δ_L is correlated across spacings but not across kernels or σ. Related to section 10. |
+| O2 | All fits use an uncorrelated χ² (no covariance matrix). | Bootstrap errors fine, but χ², AIC weights and pulls are not reliable for correlated σ points / kernels. The σ-step AIC also compares fits on different data sets (n, n, 2n points). |
+| O3 | Integration: `simpson()` on the non-uniform ω² grid; `splineintegral(... lowerlimit=upperbound ...)`; ≈ 10 % of the ω² range (0.9025–1 ω_max²) extrapolated with `continue=T`; masses picked as `M_F[bmass]` (row index). | Check `christianesfunctions` and the row order of `masseslimit*.csv`. |
+| O4 | `plot(fit, rep=TRUE)` in `plot_contlim` and the σ scripts, while `finitevolume_modular.R` says this passes `rep` twice with the installed hadron. | Either the comment is outdated or these plots fail. |
+| O5 | `sigmapowers` to be checked against arXiv:2605.14652; ≥ 4 σ per kernel needed for dof > 0; `xerf = sigma/2.5` only relabels the axis; `ylim = range(...)*c(0.9, 1.2)` breaks for negative values. | |
+| O6 | σ matching tolerances differ: 1e-3 (`finitevolume`), 1 % of the B value (`addFV`), `sd < 1 %` of the mean (`contlim_CSI`). | |
+| O7 | Default `lin3` never uses E112; continuum limit at fixed θ assumes the same physical momentum on all ensembles (mistuned M_F/M_I shift it); L* = 5.5 fm vs 5.455–5.479 fm. | Physics choices. |
+| O8 | `split_combined_rfact_tables.R` knows only {B64, C80, D96} or all six ensembles; hard-coded `HADRON_LIB` and `~/Documents/...`. | |
+| O9 | `sigma_modular_SCI.R` and `sigma_modular_CSI.R` share ≈ 80 lines of fit/AIC/pull code. | Candidate for `analysis_helpers.R`. |
+| O10 | Δ_L, FV plots and tables now go to `--folder` of `finitevolume` by default; their names contain mode, kernel, mass, momentum and error tag but not the HLT subfolder. | Two HLT subfolders with otherwise equal options overwrite each other's Δ_L; pass `-p` (and `-d` to `addFV`) in that case. |
+| O11 | Hard-coded `11` / `2:11` in the integral scripts. | Replace by `length(THETAS) + 1`. |
+| O12 | Comment in `plot_rfacts_chosen.R` still refers to `meantable_file`. | Now `hlt_meantable`. |
+
+### 14.5 Test
+
+R 4 installed in a sandbox; stand-ins for `hadron` (`bootstrap.nlsfit` as weighted least squares with y errors only,
+`parametric.bootstrap`, plot stubs) and `christianesfunctions` (trapezoidal rule, spline/Simpson as ±0.1 %).
+Synthetic HLT input for B48, B64, B96, C80, D96, E112, both kernels, 10 momenta, 5 σ, DG, 30 samples, tags `stat` and
+`stat_HLT`. Run with `--fse -e stat_HLT`: `finitevolume` + `addFV` for all momenta and kernels, then SCI, SIC and CSI
+to the end with `aic4`, plus `lin3`, `-i trap`, `-w` (external σ weights) and `-x` (external rule choice).
+All file hand-overs work with default sub-folders; the final results of SCI, SIC and CSI agree in the central
+values (e.g. sum over Z 1.11626 / 1.11626 / 1.11624); the `_int` samples have a larger spread than those without.
+Unit checks: tag validation and ordering, a failed linear fit gives NA and stops `check_boot_mean`, the AIC average
+ignores a failed model (weight 0). A σ table of another method put in place of the chosen one stops
+`contlim_modular_SCI.R`, `integral_modular_SIC.R` and `integral_modular_CSI.R` (also with `-k aic-ext`).
+Not tested: the real `hadron` and `christianesfunctions` functions.
+
+### 14.6 Removed, renamed and changed options and functions
+
+Compared with the versions of the morning of 7 Dec 2026. Job scripts that pass a removed option now stop with
+optparse's "unknown option" error.
+
+**Options**
+
+| Script | Before | Now | Why |
+|---|---|---|---|
+| `contlim_modular_SCI.R` | `-t/--momentum` (default `th2`) | removed | never read: the script always loops over all `THETAS`; the momentum is in the `theta` column and the list keys |
+| `addFV_modular.R` | `-v/--fvensemble` (default `cB211.07.Lstar`) | removed | only used to build the default Δ_L path; Δ_L is now looked for in `--folder` (default `--plotfolder` of `finitevolume`); use `-d` for another location |
+| `integral_modular_CSI.R` | `-w/--weightlist` (rule pair of the integration systematic) | `-x/--sysindexlist` | `-w` meant something else in `sigma_modular_CSI.R`; output token `iavg-ext` instead of overwriting |
+| `integral_modular_CSI.R` | `-e <err>_ext` for results of `sigma_CSI` with external weights | `-k <method>-ext` (e.g. `aic-ext`) | the choice belongs in the token, not in the error tag |
+| `contlim_modular_SIC.R` | `-i spline\|trapezoidal\|simpson\|average\|averagewithsyserr` (default `averagewithsyserr`) | `-i spline\|trap\|simpson\|avg` (default `avg`) | the integration systematic is selected with `-e <tag>_int` (only for `avg`); the check "select it with `-i`, not `-e`" is gone |
+| `finitevolume_modular.R`, `addFV_modular.R` | `-e` accepted a leading underscore (`_stat`) | not accepted (stops with the tag rules) | all scripts validate the tag with `check_errtag`; restore the `sub("^_", "", ...)` line if job scripts use `_stat` |
+| all scripts after the HLT step | `-e` free string with suffixes such as `_smear`, `_int`, contlim choice | `-e` tag `stat[_HLT][_FV][_sig][_cont][_int]`, only components the upstream steps provide | see 14.3 |
+| `contlim_modular_SCI/SIC/CSI.R`, `sigma_modular_CSI.R`, `integral_modular_SCI/CSI.R` | `--plotfolder -1` not replaced in the contlim scripts (wrote to a folder `-1`) | `--plotfolder` defaults to `--folder`; `--folder` must be set | R6 |
+| `finitevolume_modular.R` | `--plotfolder` default: output folder of the L* results | `--folder` | R6 (see O10) |
+| `contlim_modular_SCI.R` | `-s` default `analyse/tables_fourlatticespacings` | `tables_fourlatticespacings` | matches the default output of `sigma_modular_SCI.R` |
+| `contlim_modular_SIC.R` | `-s` default `analyse/tables` | `tables_fourlatticespacings` | matches the output of `integral_modular_SIC.R` |
+| `sigma_modular_SCI.R` | `--plotfolder` default `--folder` | unchanged (briefly `<folder>/analyse` during the review, reverted) | |
+| `contlim_modular_SCI/SIC.R`, `integral_modular_SCI/SIC.R` | `-k` any string | checked against `sigmoid, erf, comb, aic` | |
+| `contlim_modular_CSI.R` | `-k` any string | checked against `sigmoid, erf` | |
+| `sigma_modular_SCI.R`, `integral_modular_SIC.R` | `--folder` and `--ensemble` independent | `--folder` must end in (SCI) / contain (SIC) the long ensemble name | R5 |
+
+**Filters and checks on the σ method**
+
+The σ results are now one table per method (`save_sigma` writes only the rows with `kernel == method`), so the old
+row filters on the `kernel` column select nothing any more. They were replaced by a check that stops if the table
+read contains rows of another method (e.g. a wrongly copied or renamed file).
+
+| Script | Before | Now |
+|---|---|---|
+| `contlim_modular_SCI.R` | `tables <- lapply(tables, function(tab) tab[tab$kernel==opt$kernel, ])` | stop if any row of a table has `kernel != opt$kernel` |
+| `integral_modular_SIC.R` | `res <- res[res$kernel==opt$kernel, ]` and `res$kernel==opt$kernel` inside both `pick_one` calls | stop if any row has `kernel != opt$kernel`; the `pick_one` conditions select by mass, iz and theta |
+| `integral_modular_CSI.R` | same as `integral_modular_SIC.R` | stop if any row has `kernel != opt$kernel` without `-ext` (the column holds `aic`, the option may be `aic-ext`) |
+
+**Functions in `analysis_helpers.R`**
+
+| Before | Now | Why |
+|---|---|---|
+| `meantable_file(base, err)` (with fallback to the shorter tag) | `hlt_meantable(base, tag)` (exact file only) | every bootstrap file now has its own table |
+| `short_ensembles(fse)` | removed; `hlt_ensembles(fse)` everywhere | long folder names (R5) |
+| `contlim_choice(choice)` (nsp tag, result type, extrapolation of the old names) | `contlim_token(choice)` → `caic4`/`caic3`/`clin3` | the choice is the file-name token; same input check |
+| `pick_one(tab, sel, col)` | `pick_one(tab, sel, col, label="")` | label in the error message |
+| `do_contlim_fit` placeholder 0 | placeholder NA | R2 |
+| `contlim_aic_average` over all fits | over successful fits only | R2 |
+| `check_boot_mean` | also stops on non-finite values | 14.1 |
+| `parametric.bootstrap(nboot, afm, dafm, 1234)^2` in each contlim script | `afm2_bootsamples(nboot, nspacings)` | R3 |
+| — | new: `ERRCOMPONENTS`, `check_errtag`, `add_errcomp`, `result_name`, `read_result`, `integral_token`, `SIGMAMETHODS`, `INTTOKENS`, `INTTYPES`, `save_sigma`, `save_contlim`, `save_integrals` | naming scheme and common writers |
+
+**Script-local functions and variables** (no effect on results)
+
+| Script | Before | Now |
+|---|---|---|
+| `sigma_modular_CSI.R`, `integral_modular_SCI.R` | `clname()` | `inname()` (built with `result_name`) |
+| `contlim_modular_SCI/SIC.R` | `tablefile()`, `integraltypes`, `additionalint`, `rdssuffix`, `tableintegral` | removed (one file per tag and rule, read with `read_result`) |
+| `finitevolume_modular.R` | `outbase` | `fvname()` |
+| `addFV_modular.R` | Δ_L path built inline | `fvname()` |
+| `sigma_modular_SCI/CSI.R` | `newarray()` and 8 arrays `boots<method>[_sys]` | lists `boots`, `bootssys` indexed by method |
+| `integral_modular_CSI.R` | `weightlist`, `externalweights` | `sysindexlist`, `externalsysindex` |
+
+**Output files no longer written**
+
+| Before | Now |
+|---|---|
+| untagged `..._ik0.csv` at L* (`finitevolume`, `-e stat` run) | only `..._ik0_<tag>.csv` |
+| `_smear.RDS/.csv` (σ), `cont_AIC.RDS`, `cont_linear.RDS`, `AIC.RDS`, `linear.RDS`, `cont.csv` (continuum), `_all.RDS`, `_int.RDS` (integral) | files of the scheme in 14.3 |
+| `..._sigma_sigmoid_..._fits.RDS` | `..._sigmafits_..._th<θ>_iz<iz>_err_<tag>.RDS` |
+| `..._CSI_sigma_aic_..._weightlist.RDS`, `..._CSI_integral_..._weightlist.RDS` | `..._CSI_sigmaweights_...`, `..._CSI_integralsysindex_...` |
