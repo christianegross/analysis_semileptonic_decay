@@ -25,8 +25,10 @@ if (TRUE) {
                 help = "folder with results, containing <ensemble>/<momentum>/<subfolder> [default %default]"),
     make_option(c("-s", "--subfolder"), type = "character", default = "-1",
                 help = "subfolder after ensemble/momentum with the chosen HLT results [default %default]"),
+    make_option(c("-p", "--plotfolder"), type = "character", default = "-1",
+                help = "--plotfolder of finitevolume_modular.R: Delta_L is read from and the summary table written to it; -1 uses <folder>/analyse/finitevolume [default %default]"),
     make_option(c("-d", "--deltalfile"), type = "character", default = "-1",
-                help = "deltaL RDS written by finitevolume_modular.R; -1 uses its default location (--folder of finitevolume_modular.R) [default %default]"),
+                help = "deltaL RDS written by finitevolume_modular.R; -1 uses its default location in --plotfolder [default %default]"),
     make_option(c("-l", "--ensembles"), type = "character", default = "cC211.06.80,cD211.054.96,cE211.044.112",
                 help = "comma-separated ensembles to which Delta_L is added [default %default]"),
     make_option(c("-c", "--correlation"), type = "character", default = "full",
@@ -77,8 +79,9 @@ noiselabels <- function(ens, iz, ieps) {
   labels
 }
 
-## folder of the plots, tables and Delta_L of finitevolume_modular.R (its default --plotfolder is its --folder)
-fvfolder <- opt$folder
+## folder of the plots, tables and Delta_L of finitevolume_modular.R (same default as its --plotfolder)
+if(opt$plotfolder == "-1") opt$plotfolder <- file.path(opt$folder, "analyse", "finitevolume")
+fvfolder <- opt$plotfolder
 # Name of a file of the finite-volume study, <mode>_FV_<step>_k<kernel>_m<bmass>_<momentum>_err_<error>.<ext>,
 # as written by finitevolume_modular.R.
 fvname <- function(step, ext) {
@@ -90,7 +93,7 @@ fvname <- function(step, ext) {
 ## ---------------------------------------------------------------------------
 
 if(opt$deltalfile == "-1") opt$deltalfile <- fvname("deltaL", "RDS")
-if(!file.exists(opt$deltalfile)) stop("Delta_L file cannot be read: ", opt$deltalfile, "\n(run finitevolume_modular.R with the same options first, or set --deltalfile)")
+if(!file.exists(opt$deltalfile)) stop("Delta_L file cannot be read: ", opt$deltalfile, "\n(run finitevolume_modular.R with the same options first, or set --plotfolder/--deltalfile)")
 fv <- readRDS(opt$deltalfile)
 deltaL <- fv$deltaL
 sigmafv <- fv$sigma

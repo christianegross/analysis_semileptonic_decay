@@ -27,7 +27,7 @@ if (TRUE) {
     make_option(c("-s", "--subfolder"), type = "character", default = "-1",
                 help = "subfolder after ensemble/momentum with the chosen HLT results [default %default]"),
     make_option(c("-p", "--plotfolder"), type = "character", default = "-1",
-                help = "folder where plots, tables and Delta_L are stored; -1 uses --folder [default %default]"),
+                help = "folder where plots, tables and Delta_L are stored; -1 uses <folder>/analyse/finitevolume [default %default]"),
     make_option(c("-o", "--outensemble"), type = "character", default = "cB211.07.Lstar",
                 help = "ensemble name under which the results at L* are stored [default %default]"),
     make_option(c("-b", "--bmass"), type = "integer", default = "-1",
@@ -158,7 +158,8 @@ for(iz in 0:zmax) {
 
 outfolder <- sprintf("%s/%s/%s/%s", opt$folder, opt$outensemble, opt$momentum, opt$subfolder)
 dir.create(outfolder, showWarnings=FALSE, recursive=TRUE)
-if(opt$plotfolder == "-1") opt$plotfolder <- opt$folder
+## plots, tables and Delta_L go to an analysis folder; addFV_modular.R uses the same default
+if(opt$plotfolder == "-1") opt$plotfolder <- file.path(opt$folder, "analyse", "finitevolume")
 dir.create(file.path(opt$plotfolder, "fits"), showWarnings=FALSE, recursive=TRUE)
 ## plots, tables and Delta_L: <mode>_FV_<step>_k<kernel>_m<bmass>_<momentum>_err_<error>.<ext>
 fvname <- function(step, ext, folder=opt$plotfolder, extra=NULL) {
