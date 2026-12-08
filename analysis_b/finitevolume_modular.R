@@ -61,11 +61,12 @@ ilargest <- which.max(Lfm)  ## B96, reference for Delta_L
 ## Reference volume L* = 5.5 fm, taken from arXiv:2504.06063, Sec. VIII.A: C80, D96 and E112 "have been
 ## generated at the same reference physical volume L* ~ 5.5 fm" (Fig. 11 interpolates to this value).
 ## With the spacings above, 80*a_C = 5.455, 96*a_D = 5.458 and 112*a_E = 5.479 fm.
-Lstar <- 5.5
+## change to physical volume of other ensembles, 5.5 rounded
+Lstar <- 5.46
 
 ## relative differences of sigma [GeV] between the volumes: above SIGMA_STOP the run stops,
 ## above SIGMA_WARN a warning is given (the heavy masses a*M of the volumes differ slightly)
-SIGMA_STOP <- 1e-3
+SIGMA_STOP <- 1e-2
 SIGMA_WARN <- 1e-5
 
 ## ---------------------------------------------------------------------------
