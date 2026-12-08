@@ -372,13 +372,27 @@ contlim_aic_average <- function(fits) {
   return(list(weights=weights, mean=average, boot=averageboot, sd=averagese, dtot=dtot, dsys=dsys))
 }
 
+# Curve and bootstrap error band of a continuum fit on the grid X (from a^2 = 0 to the coarsest spacing used),
+# computed directly from the fit parameters (t0 and the bootstrap samples t) with the model's fit function,
+# so that the band is not clipped as in plot.bootstrapfit; samples of non-converged fits (NA) are skipped.
+contlim_band <- function(fit, model, X) {
+  npar <- length(model$par.guess)
+  curve <- model$fn(fit$t0[1:npar], X)
+  bootcurves <- apply(fit$t[, 1:npar, drop=FALSE], 1, function(p) model$fn(p, X))
+  list(X=X, curve=curve, band=apply(matrix(bootcurves, nrow=length(X)), 1, sd, na.rm=TRUE))
+}
+
 # Draws a histogram of the averaged bootstrap samples (left) and the data with all successful fits
 # (band opacity = AIC weight), the single extrapolations and the AIC result (right).
 plot_contlim <- function(x, y, dy, fits, models, aic, main, ylab="rho") {
   ok <- !sapply(fits, getElement, name="failed")
   myhist <- hist(aic$boot, plot=FALSE, breaks=50)
+  ## fit curves with bands, from a^2 = 0 to the coarsest spacing of each fit; the y range includes the bands
+  bands <- lapply(which(ok), function(k) contlim_band(fits[[k]], models[[k]], seq(0, max(x[models[[k]]$mask]), length.out=200)))
+  names(bands) <- which(ok)
   yrange <- range(myhist$breaks, y+dy, y-dy,
-                  sapply(fits[ok], function(f) f$t0[1] + c(-1, 1)*f$se[1]), na.rm=TRUE)
+                  sapply(fits[ok], function(f) f$t0[1] + c(-1, 1)*f$se[1]),
+                  unlist(lapply(bands, function(b) c(b$curve - b$band, b$curve + b$band))), na.rm=TRUE)
   xrange <- c(-0.00015*(length(fits)+1), max(x)*1.05)
 
   layout(mat=matrix(c(1, 2, 2, 2), nrow=1, ncol=4), heights=1, widths=1)
@@ -392,8 +406,13 @@ plot_contlim <- function(x, y, dy, fits, models, aic, main, ylab="rho") {
   par(mai=c(mai[1], 0, mai[3], mai[2]))
   plotwitherror(x=x, y=y, dy=dy, xlim=xrange, ylim=yrange, xlab="a^2[fm^2]", ylab="", main=main, yaxt="n")
   for(k in which(ok)) {
-    plot(fits[[k]], rep=TRUE, plot.range=c(0, max(x[models[[k]]$mask])), yaxt="n",
-         col=models[[k]]$col, col.band=models[[k]]$col, col.line=models[[k]]$col, opacity.band=aic$weights[k])
+    ## band (opacity = AIC weight) and curve drawn directly instead of plot.bootstrapfit, which clips the band to the
+    ## y range of the fitted points only
+    b <- bands[[as.character(k)]]
+    pcol <- adjustcolor(models[[k]]$col, alpha.f=aic$weights[k])
+    polygon(x=c(b$X, rev(b$X)), y=c(b$curve - b$band, rev(b$curve + b$band)), col=pcol, border=NA)
+    lines(b$X, b$curve, col=models[[k]]$col)
+    plotwitherror(x=x[models[[k]]$mask], y=y[models[[k]]$mask], dy=dy[models[[k]]$mask], col=models[[k]]$col, rep=TRUE)
     plotwitherror(x=-0.00015*k, y=fits[[k]]$t0[1], dy=fits[[k]]$se[1], col=models[[k]]$col, pch=21, rep=TRUE)
   }
   plotwitherror(x=0, y=aic$mean, dy=aic$sd, col="red", pch=21, rep=TRUE)
@@ -408,12 +427,17 @@ plot_contlim <- function(x, y, dy, fits, models, aic, main, ylab="rho") {
 # Bundles the AIC result and the separate three-coarsest linear fit into the result lists and
 # table rows; pull/cutoff refer to the finest point (smallest x = a^2) used by the respective extrapolation,
 # found from x, so any ordering of the spacings works. A failed linear fit gives NA everywhere.
+# The result lists also hold chi^2 (chisqr, NA for a failed fit) and dof = Npoints - Npar of every model
+# (AIC lists: one entry per model, in the order of weights and models; linear lists: one value).
 contlim_results <- function(aic, fits, models, fitlin, linmodel, x, y, nboot, seedlabels) {
   yfinest <- y[which.min(x)]
   pull <- (aic$mean - yfinest)/aic$sd
   cutoff <- (aic$mean - yfinest)/aic$mean
+  fitchisqr <- function(f) if(f$failed) NA_real_ else f$chisqr
+  fitdof <- function(f) f$npoints - length(f$par.guess)
   res <- list(mean=aic$mean, sd=aic$sd, boot=aic$boot, pull=0, cutoff=cutoff, dsys=0, dtot=aic$sd,
-              weights=aic$weights, models=sapply(models, getElement, name="name"))
+              weights=aic$weights, models=sapply(models, getElement, name="name"),
+              chisqr=sapply(fits, fitchisqr), dof=sapply(fits, fitdof))
   ressys <- res
   ressys$boot <- aic$boot + sysnoise(nboot, aic$dsys, seedlabels)
   ressys$pull <- pull
@@ -426,7 +450,8 @@ contlim_results <- function(aic, fits, models, fitlin, linmodel, x, y, nboot, se
   dsyslin <- abs(fitlin$t0[1] - ylinfinest)*erf(abs(pulllin)/sqrt(2))
   cutofflin <- (fitlin$t0[1] - ylinfinest)/fitlin$t0[1]
   reslin <- list(mean=fitlin$t0[1], sd=fitlin$se[1], boot=fitlin$t[, 1], pull=0, cutoff=cutofflin,
-                 dsys=0, dtot=fitlin$se[1], slope=fitlin$t0[2], dslope=fitlin$se[2])
+                 dsys=0, dtot=fitlin$se[1], slope=fitlin$t0[2], dslope=fitlin$se[2],
+                 chisqr=fitchisqr(fitlin), dof=fitdof(fitlin))
   reslinsys <- reslin
   ## no noise with sd = NA for a failed fit (the samples are NA anyway)
   noiselin <- if(fitlin$failed) rep(NA_real_, nboot) else sysnoise(nboot, dsyslin, seedlabels)
