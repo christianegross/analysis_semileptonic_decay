@@ -16,7 +16,9 @@ if (TRUE) {
     make_option(c("-f", "--folder"), type = "character", default = "-1",
                 help = "folder with results [default %default]"),
     make_option("--eigenbase", type = "character", default = "-1",
-                help = "root folder of the eigenspace results <eigenbase>/<ensemble>/<momentum>/m<mass>_sigmaphys/eigenspace/results_SEMILEP_*_sums.dat; -1 uses --folder [default %default]"),
+                help = "root folder of the eigenspace results <eigenbase>/<ensemble>/<momentum>/m<mass>_sigmaphys/<eigensubfolder>/results_SEMILEP_*_sums.dat; -1 uses --folder [default %default]"),
+    make_option("--eigensubfolder", type = "character", default = "eigenspace/correlator1",
+                help = "subfolder of m<mass>_sigmaphys with the eigenspace results [default %default]"),
     make_option("--eigenylim", type = "logical", default = FALSE,
                 help = "include the eigenspace points inside the plotted A/A0 range in the ylim (TRUE/FALSE) [default %default]"),
     make_option(c("-p", "--plotfolder"), type = "character", default = "-1",
@@ -27,7 +29,7 @@ if (TRUE) {
                 help = "log10 of lowest analysed A/B factor [default %default]"),
     make_option(c("--plotlowr"), type = "integer", default = "3",
                 help = "log10 of lowest analysed A/B factor to be shown in plotting [default %default]"),
-    make_option(c("-u", "--highr"), type = "integer", default = "6",
+    make_option(c("-u", "--highr"), type = "integer", default = "7",
                 help = "log10 of highest analysed A/B factor [default %default]"),
     make_option(c("-n", "--normnumber"), type = "integer", default = "0",
                 help = "index of norm to be analysed [default %default]"),
@@ -103,7 +105,7 @@ rfacts <- 10^(opt$lowr:opt$highr)
 bmassaddon <- ifelse(opt$bmass==-1, "", sprintf("_bmass_%d", opt$bmass))
 
 
-pdf(sprintf("%s/rfact_%s_%s%s_ik%s_%s%s.pdf", opt$plotfolder, opt$mode, opt$kernel, bmassaddon, opt$normnumber, opt$momentum), title="", height=11.7*1.5*ifelse(opt$includeall, 1.3, 1), width=16.6*ifelse(opt$includeall, 2, 1))
+pdf(sprintf("%s/rfact_%s_%s%s_ik%s_%s.pdf", opt$plotfolder, opt$mode, opt$kernel, bmassaddon, opt$normnumber, opt$momentum), title="", height=11.7*1.5*ifelse(opt$includeall, 1.3, 1), width=16.6*ifelse(opt$includeall, 2, 1))
 par(mai=c(0.38, 0.38, 0.01, 0.01), mgp=c(0.8, 0.8,0))
 
 if(opt$includeall) {
@@ -133,7 +135,8 @@ for(ensemble in unique(ensembles)) {
 ##   1 inorm, 2 N, 3/4 sum_{k=1..N} g(k) C(k) and its error, 5/6 g(N) C(N) and its error,
 ##   7 compatibility with zero, 8 sqrt(A[g_N]/A[0]) w.r.t. the reference norm (inorm = 0),
 ##   9 sqrt(A[g_N]/A[0]) w.r.t. the norm inorm
-## Plotted: column 3 +- column 4 against column 8 (no x-error), rows with inorm = --normnumber.
+## Plotted: column 3 +- column 4 against the square of column 8, A[g_N]/A[0] (no x-error), rows with
+## inorm = --normnumber; each point is an open blue circle on a transparent blue box spanning +- the error, with a y error bar.
 eigenbase <- if(opt$eigenbase == "-1") opt$folder else opt$eigenbase
 eigen_kernel <- if(tolower(opt$kernel) == "erfc") "erf" else tolower(opt$kernel)
 EIGEN_COLUMNS <- c("inorm", "N", "sum", "dsum", "term", "dterm", "compatible", "sqrtAA0_ref", "sqrtAA0")
@@ -147,12 +150,12 @@ EIGEN_KERNELTAGS <- c(sigmoid = "SIGMOID", erf = "ERFC")
 if(!eigen_kernel %in% names(EIGEN_KERNELTAGS)) warning(sprintf("no eigenspace results for kernel %s", opt$kernel), call. = FALSE)
 
 # Reads the eigenspace result of one ensemble, Z (= p) and smearing index ieps from
-# <base>/<ensemble>/<momentum>/m<mass>_sigmaphys/eigenspace/results_SEMILEP_<KERNEL>_sigma<eps>_center*_p<iz>_sums.dat
+# <base>/<ensemble>/<momentum>/m<mass>_sigmaphys/<--eigensubfolder>/results_SEMILEP_<KERNEL>_sigma<eps>_center*_p<iz>_sums.dat
 # and returns the finite rows of norm inorm (positive column 8, for the log axis), or NULL with a message.
 read_eigenspace <- function(base, ensemble, momentum, bmass, kernel, iz, iepsilon, inorm) {
   epsilons <- EIGEN_EPSILONS[[kernel]]
   if(is.null(epsilons) || iepsilon + 1 > length(epsilons)) return(NULL)
-  dir <- file.path(base, ensemble, momentum, sprintf("m%d_sigmaphys", bmass), "eigenspace")
+  dir <- file.path(base, ensemble, momentum, sprintf("m%d_sigmaphys", bmass), opt$eigensubfolder)
   pattern <- sprintf("results_SEMILEP_%s_sigma%.3f_center*_p%.1f_sums.dat",
                      EIGEN_KERNELTAGS[[kernel]], epsilons[iepsilon + 1], iz)
   files <- Sys.glob(file.path(dir, pattern))
@@ -178,6 +181,20 @@ read_eigenspace <- function(base, ensemble, momentum, bmass, kernel, iz, iepsilo
     return(NULL)
   }
   dat
+}
+
+# Draws eigenspace results at x with central values y and errors dy: a transparent blue box from y-dy to y+dy,
+# boxwidth points (1/72 inch) wide on the page whatever the x-axis, a blue y error bar with caps over the same
+# range, and a large open blue circle at (x, y).
+draw_eigenspace <- function(x, y, dy, boxwidth=16, col="blue") {
+  usr <- par("usr")
+  ## half the box width in axis units (log10 units on a log axis)
+  halfx <- 0.5*boxwidth/72 * (usr[2] - usr[1])/par("pin")[1]
+  shift <- function(v, d) if(par("xlog")) 10^(log10(v) + d) else v + d
+  rect(shift(x, -halfx), y - dy, shift(x, halfx), y + dy, col=adjustcolor(col, alpha.f=0.3), border=NA)
+  ok <- dy > 0
+  if(any(ok)) arrows(x[ok], y[ok] - dy[ok], x[ok], y[ok] + dy[ok], angle=90, code=3, length=0.05, col=col, lwd=2)
+  points(x, y, pch=1, cex=2.5, lwd=2, col=col)
 }
 
 # Key of one result (Z and smearing index) in the per-ensemble list of eigenspace results.
@@ -272,7 +289,7 @@ for(iz in 0:zmax) {
         eig <- eigenall[[ensemble]][[eigenkey(iz, iepsilon)]]
         if(opt$eigenylim && !is.null(eig)) {
           xr <- range(res$AA0_ref[res$resflag==1 & res$rfact <= 10^opt$highr & res$rfact >= 10^(opt$plotlowr-3)])*c(0.99, 1.02)
-          inx <- eig$sqrtAA0_ref >= xr[1] & eig$sqrtAA0_ref <= xr[2]
+          inx <- eig$sqrtAA0_ref^2 >= xr[1] & eig$sqrtAA0_ref^2 <= xr[2]
           if(any(inx)) ylims <- append(ylims, range(eig$sum[inx] - eig$dsum[inx], eig$sum[inx] + eig$dsum[inx]))
         }
       }
@@ -302,12 +319,9 @@ for(iz in 0:zmax) {
              xlim=xlim_plot)
         
         ## eigenspace results of this ensemble: sum_{k<=N} g(k) C(k) (col. 3 +- col. 4) against
-        ## sqrt(A[g_N]/A[0]) (col. 8), thick blue; drawn before the HLT points so that these lie on top
+        ## A[g_N]/A[0] (square of col. 8); drawn before the HLT points so that these lie on top
         eig <- eigenall[[ensemble]][[eigenkey(iz, iepsilon)]]
-        if(!is.null(eig)) {
-          plotwitherror(x=eig$sqrtAA0_ref, y=eig$sum, dy=eig$dsum,
-                        col="blue", pch=19, cex=1.5, lwd=3, rep=TRUE)
-        }
+        if(!is.null(eig)) draw_eigenspace(x=eig$sqrtAA0_ref^2, y=eig$sum, dy=eig$dsum)
         for(ik in unique(additionalres$ik)) {
           polygon(x=c(additionalres$AA0_ref[additionalres$resflag==0 & additionalres$ik==ik], 
                       rev(additionalres$AA0_ref[additionalres$resflag==0 & additionalres$ik==ik])),
@@ -338,14 +352,14 @@ for(iz in 0:zmax) {
           rfactindexsolve <- rselection$statrfact[rselection$iz==iz & rselection$ieps==iepsilon] - opt$lowr + 1
           abline(v=(res$AA0_ref)[res$resflag==1][rfactindexsolve], lwd=10, lty=3, col="darkgreen")
           legend(x="topleft", legend=c("selected", "suggested", "eigenspace"), col=c("darkgreen", "red", "blue"),
-                 lty=c(3, 4, NA), lwd=c(5, 5, 3), pch=c(NA, NA, 19))
+                 lty=c(3, 4, NA), lwd=c(5, 5, 2), pch=c(NA, NA, 1))
           if(suggestion$foundsuggestion) {
             numrfacttaken <- numrfacttaken + as.integer(rselection$statrfact[rselection$iz==iz & rselection$ieps==iepsilon] == suggestedrfact[length(suggestedrfact)])
             numrfactsuggested <- numrfactsuggested + 1
             
           }
         } else {
-          legend(x="topleft", legend=c("suggested", "eigenspace"), col=c("red", "blue"), lty=c(4, NA), lwd=c(5, 3), pch=c(NA, 19))
+          legend(x="topleft", legend=c("suggested", "eigenspace"), col=c("red", "blue"), lty=c(4, NA), lwd=c(5, 2), pch=c(NA, 1))
         }
       }
     }
