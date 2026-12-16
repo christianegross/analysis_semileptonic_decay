@@ -350,7 +350,7 @@ for(iz in 0:zmax) {
         
         if(resultsselected){
           rfactindexsolve <- rselection$statrfact[rselection$iz==iz & rselection$ieps==iepsilon] - opt$lowr + 1
-          abline(v=(res$AA0_ref)[res$resflag==1][rfactindexsolve], lwd=10, lty=3, col="darkgreen")
+          abline(v=(res$AA0_ref)[res$resflag==1 & res$rfact==rfacts[rfactindexsolve]], lwd=10, lty=3, col="darkgreen")
           legend(x="topleft", legend=c("selected", "suggested", "eigenspace"), col=c("darkgreen", "red", "blue"),
                  lty=c(3, 4, NA), lwd=c(5, 5, 2), pch=c(NA, NA, 1))
           if(suggestion$foundsuggestion) {

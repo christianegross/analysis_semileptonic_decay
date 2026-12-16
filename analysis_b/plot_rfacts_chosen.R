@@ -28,7 +28,21 @@ if (TRUE) {
   opt <- args$options
 }
 
-if(opt$basename=="") opt$basename <- opt$inputname
+## sigmoid and erf results must never be mixed: the kernel is checked against the names of the input table
+## (rfact_<mode>_<kernel>_...) and of the outputs (<modeprefix>chosen_<kernel>_BJnu_...), so a run with the
+## wrong -k, a table of the other kernel or an old untagged chosen_BJnu name stops here
+if(!(opt$kernel %in% c("sigmoid", "erf"))) stop("--kernel must be sigmoid or erf, got '", opt$kernel, "'")
+if(opt$inputname == "") stop("please set --inputname (table of chosen rfacts)")
+if(opt$basename == "") stop("please set --basename (output name <modeprefix>chosen_<kernel>_BJnu_..., written next to the input table)")
+if(opt$folder == "-1") stop("please set --folder (.../<ensemble>/<momentum>/m<mass>_sigmaphys)")
+if(!grepl(paste0("_", opt$kernel, "_"), basename(opt$inputname), fixed=TRUE)) {
+  stop(sprintf("input table %s does not belong to kernel %s (expected '_%s_' in its name)",
+               opt$inputname, opt$kernel, opt$kernel))
+}
+if(!grepl(paste0("chosen_", opt$kernel, "_"), basename(opt$basename), fixed=TRUE)) {
+  stop(sprintf("output name %s does not belong to kernel %s (expected 'chosen_%s_' in its name)",
+               opt$basename, opt$kernel, opt$kernel))
+}
 
 
 ms <- mode_settings(opt$mode)
