@@ -180,7 +180,7 @@ for(theta in thetas) {
     ## samples per method without and with the sigma systematic (seed labels as before the renaming)
     itheta <- which(theta==thetas)
     samples <- list(sigmoid=fitsigmoid$t[, 1], erf=fiterf$t[, 1], comb=fitcomb$t[, 1], aic=averageboot)
-    dsys <- c(sigmoid=dsyssigmoid, erf=dsyserf, comb=dsyscomb, aic=dsysaic)
+    dsys <- list(sigmoid=dsyssigmoid, erf=dsyserf, comb=dsyscomb, aic=dsysaic)
     for(m in SIGMAMETHODS) {
       boots[[m]][iz+1, itheta, ] <- samples[[m]]
       bootssys[[m]][iz+1, itheta, ] <- samples[[m]] + sysnoise(nboot, dsys[[m]], c(opt$mode, "CSI", paste0("m", opt$bmass), paste0("th", theta), paste0("iz", iz), m))

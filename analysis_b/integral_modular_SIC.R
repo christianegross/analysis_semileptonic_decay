@@ -11,6 +11,8 @@ library("splines")
 ##   <folder>/<mode>_SCI_sigma_s<kernel>_m<bmass>_err_<error>.{RDS,csv}
 ## and writes per integration rule <mode>_SIC_integral_s<kernel>_i<rule>_m<bmass>_err_<tag>.{RDS,csv}
 ## (ispline, itrap, isimpson, iavg) for tag = -e, and the average also for -e plus int.
+## The meson masses M_I, M_F (omega_max) of the ensemble are read from contlim_masses.R,
+##   <massfolder>[/Lstar]/masses_single_err_<masserror>.csv (masserror: stat, or stat_FV if --error contains FV).
 
 if (TRUE) {
   # set option list
@@ -20,7 +22,7 @@ if (TRUE) {
     make_option(c("-k", "--kernel"), type = "character", default = "aic",
                 help = "result of the sigma -> 0 limit: sigmoid, erf, comb, aic [default %default]"),
     make_option(c("-f", "--folder"), type = "character", default = "-1",
-                help = "folder with the output of sigma_modular_SCI.R, <base>/<ensemble>/tables_fourlatticespacings with the long ensemble name [default %default]"),
+                help = "folder with the output of sigma_modular_SCI.R, <base>/<ensemble>/analyse/tables_fourlatticespacings with the long ensemble name [default %default]"),
     make_option(c("-p", "--plotfolder"), type = "character", default = "-1",
                 help = "folder where plots and tables are stored; -1 uses --folder [default %default]"),
     make_option(c("-b", "--bmass"), type = "integer", default = "-1",
@@ -28,7 +30,9 @@ if (TRUE) {
     make_option(c("-e", "--error"), type = "character", default = "stat",
                 help = "error tag of the input: stat followed by any of HLT, FV, sig [default %default]"),
     make_option(c("-a", "--massfolder"), type = "character", default = "-1",
-                help = "location where data for mass is stored [default %default]"),
+                help = "output folder of contlim_masses.R (<base>/analyse/masses); the subfolder Lstar is added with --fse [default %default]"),
+    make_option(c("--masserror"), type = "character", default = "-1",
+                help = "error tag of the meson masses; -1: stat, or stat_FV if --error contains FV [default %default]"),
     make_option(c("-l", "--ensemble"), type = "character", default = "-1",
                 help = "ensemble that is analysed, long name (e.g. cB211.07.64); must be a folder name in --folder [default %default]"),
     make_option(c("--fse"), action = "store_true", default = FALSE,
@@ -62,7 +66,7 @@ if(!(opt$ensemble %in% strsplit(opt$folder, "/")[[1]])) {
 }
 
 if(opt$plotfolder=="-1") opt$plotfolder <- opt$folder
-if(opt$massfolder=="-1") opt$massfolder <- opt$folder
+
 ## with --fse the input results are read from and all results written to the subfolder Lstar
 opt$folder <- fse_folder(opt$folder, opt$fse)
 opt$plotfolder <- fse_folder(opt$plotfolder, opt$fse)
@@ -77,11 +81,15 @@ boot <- read_result(inname("RDS"))
 stopifnot(dim(boot)[1] == zmax+1)
 nboot <- dim(boot)[3]
 
-masses <- read.table(sprintf("%s/masseslimitsingle.csv", opt$massfolder), header=T)
-## the B result at L* has no own entry: its meson masses are taken from cB211.07.64
-massensemble <- ifelse(opt$ensemble == "cB211.07.Lstar" && !("cB211.07.Lstar" %in% masses$ensemble), "cB211.07.64", opt$ensemble)
-masses <- masses[masses$ensemble==massensemble, ]
-if(nrow(masses) == 0L) stop("no masses for ensemble ", massensemble, " in masseslimitsingle.csv")
+## meson masses of this ensemble from contlim_masses.R (masses per ensemble; B at L* is in the subfolder Lstar),
+## error tag stat, or stat_FV if --error contains FV (--masserror overrides it)
+if(opt$massfolder == "-1") stop("please set --massfolder, the output folder of contlim_masses.R (e.g. <base>/analyse/masses)")
+masstag <- if(opt$masserror == "-1") mass_errtag(opt$error, cont=FALSE) else opt$masserror
+check_errtag(masstag, c("stat", "FV"))
+check_error_fse(masstag, opt$fse)
+massfile <- mass_single_name(fse_folder(opt$massfolder, opt$fse), masstag, "csv")
+masses <- read_mass_result(massfile, opt$bmass, ensemble=opt$ensemble)
+message(sprintf("meson masses of %s from %s: M_I = %.5f GeV, M_F = %.5f GeV", opt$ensemble, massfile, masses[["M_I"]], masses[["M_F"]]))
 resint <- data.frame(iz=c(), int=c(), dint=c(), dsys=c(), pull=c(), type=c())
 bsint <- array(NA, dim=c(5, zmax+2, nboot))
 
@@ -90,7 +98,7 @@ outname <- function(itoken, tag, ext) result_name(opt$plotfolder, opt$mode, "SIC
 
 pdf(outname(NULL, errstring, "pdf"), title="")
 
-grid <- omega2_grid(masses$M_F[opt$bmass], masses$M_I[opt$bmass])
+grid <- omega2_grid(masses[["M_F"]], masses[["M_I"]])
 xval <- grid$xval
 thetas <- THETAS
 upperbound <- grid$upperbound

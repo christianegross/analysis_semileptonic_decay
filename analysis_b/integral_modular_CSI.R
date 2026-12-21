@@ -11,6 +11,8 @@ library("splines")
 ##   <folder>/<mode>_CSI_sigma_c<contlim>_s<kernel>_m<bmass>_err_<error>.{RDS,csv}
 ## and writes per integration rule <mode>_CSI_integral_c<contlim>_s<kernel>_i<rule>_m<bmass>_err_<tag>.{RDS,csv}
 ## (ispline, itrap, isimpson, iavg; iavg-ext with -x) for tag = -e, and the average also for -e plus int.
+## The meson masses M_I, M_F (omega_max) are the continuum masses of contlim_masses.R with the same --contlim and --fse,
+##   <massfolder>[/Lstar]/masses_contlim_c<contlim>_err_<masserror>.csv (masserror: stat_cont, or stat_FV_cont with FV).
 
 if (TRUE) {
   # set option list
@@ -28,7 +30,9 @@ if (TRUE) {
     make_option(c("-e", "--error"), type = "character", default = "stat",
                 help = "error tag of the input: stat followed by any of HLT, FV, sig, cont [default %default]"),
     make_option(c("-a", "--massfolder"), type = "character", default = "-1",
-                help = "location where data for mass is stored [default %default]"),
+                help = "output folder of contlim_masses.R (<base>/analyse/masses); the subfolder Lstar is added with --fse [default %default]"),
+    make_option(c("--masserror"), type = "character", default = "-1",
+                help = "error tag of the meson masses; -1: stat_cont, or stat_FV_cont if --error contains FV [default %default]"),
     make_option(c("-x", "--sysindexlist"), type = "character", default = "-1",
                 help = "RDS with the pair of integration rules that sets the integration systematic, per Z (as written by a previous run); the average is then stored as iavg-ext [default %default]"),
     make_option(c("-c", "--contlim"), type = "character", default = "lin3",
@@ -55,7 +59,7 @@ choices <- c(contlim_token(opt$contlim), paste0("s", opt$kernel))
 
 if(opt$folder == "-1") stop("please set --folder")
 if(opt$plotfolder=="-1") opt$plotfolder <- opt$folder
-if(opt$massfolder=="-1") opt$massfolder <- opt$folder
+
 ## with --fse the input results are read from and all results written to the subfolder Lstar
 opt$folder <- fse_folder(opt$folder, opt$fse)
 opt$plotfolder <- fse_folder(opt$plotfolder, opt$fse)
@@ -75,7 +79,15 @@ externalsysindex <- opt$sysindexlist!="-1"
 sysindexlist <- if(externalsysindex) readRDS(opt$sysindexlist) else list()
 avgtoken <- if(externalsysindex) "iavg-ext" else "iavg"
 
-masses <- read.table(sprintf("%s/masseslimit.csv", opt$massfolder), header=T)
+## meson masses from contlim_masses.R: continuum limit of the same choice (--contlim) and B spacing (--fse) as this
+## chain, error tag stat_cont, or stat_FV_cont if --error contains FV (--masserror overrides it)
+if(opt$massfolder == "-1") stop("please set --massfolder, the output folder of contlim_masses.R (e.g. <base>/analyse/masses)")
+masstag <- if(opt$masserror == "-1") mass_errtag(opt$error) else opt$masserror
+check_errtag(masstag, c("stat", "FV", "cont"))
+check_error_fse(masstag, opt$fse)
+massfile <- mass_contlim_name(fse_folder(opt$massfolder, opt$fse), contlim_token(opt$contlim), masstag, "csv")
+masses <- read_mass_result(massfile, opt$bmass)
+message(sprintf("meson masses from %s: M_I = %.5f GeV, M_F = %.5f GeV", massfile, masses[["M_I"]], masses[["M_F"]]))
 
 resint <- data.frame(iz=c(), int=c(), dint=c(), dsys=c(), pull=c(), type=c())
 bsint <- array(NA, dim=c(5, zmax+2, nboot))
@@ -86,7 +98,7 @@ outname <- function(itoken, tag, ext, step="integral") result_name(opt$plotfolde
 ## the plots cover all rules: token i-ext with an external choice of the systematic, none otherwise
 pdf(outname(if(externalsysindex) "i-ext" else NULL, errstring, "pdf"), title="")
 
-grid <- omega2_grid(masses$M_F[opt$bmass], masses$M_I[opt$bmass])
+grid <- omega2_grid(masses[["M_F"]], masses[["M_I"]])
 xval <- grid$xval
 thetas <- THETAS
 upperbound <- grid$upperbound

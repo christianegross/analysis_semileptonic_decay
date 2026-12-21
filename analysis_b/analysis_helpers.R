@@ -484,6 +484,39 @@ save_contlim <- function(reslist, reslistsys, reslistlinear, reslistlinearsys, r
 }
 
 ## ---------------------------------------------------------------------------
+## meson masses (written by contlim_masses.R, read by the integral scripts)
+## ---------------------------------------------------------------------------
+
+# Error tag of the meson masses that belongs to the error tag of a decay-rate result: stat, plus FV if that tag holds
+# the finite-volume error (only with --fse), plus cont for the continuum masses (cont=TRUE: CSI and SCI chains; the
+# SIC chain reads the masses per ensemble, cont=FALSE).
+mass_errtag <- function(error, cont=TRUE) {
+  tag <- if(grepl("(^|_)FV(_|$)", error)) "stat_FV" else "stat"
+  if(cont) add_errcomp(tag, "cont") else tag
+}
+
+# Name of a continuum-mass result of contlim_masses.R: <folder>/masses_contlim_<ctoken>_err_<tag>.<ext>
+# (folder = its output folder, or the subfolder Lstar for the results with B at L*).
+mass_contlim_name <- function(folder, ctoken, tag, ext) {
+  file.path(folder, sprintf("masses_contlim_%s_err_%s.%s", ctoken, tag, ext))
+}
+
+# Name of a table of masses per ensemble of contlim_masses.R: <folder>/masses_single_err_<tag>.<ext>.
+mass_single_name <- function(folder, tag, ext) {
+  file.path(folder, sprintf("masses_single_err_%s.%s", tag, ext))
+}
+
+# Reads M_I and M_F [GeV] of heavy-mass index bmass from a table of contlim_masses.R (continuum table: ensemble NULL;
+# table per ensemble: its long name); stops if the file is missing or the row is not unique.
+read_mass_result <- function(file, bmass, ensemble=NULL) {
+  tab <- read_result(file)
+  sel <- tab$mass == bmass
+  if(!is.null(ensemble)) sel <- sel & tab$ensemble == ensemble
+  label <- sprintf("%s, mass %d%s", file, bmass, if(is.null(ensemble)) "" else paste0(", ", ensemble))
+  c(M_I=pick_one(tab, sel, "M_I", label), M_F=pick_one(tab, sel, "M_F", label))
+}
+
+## ---------------------------------------------------------------------------
 ## integral over omega^2
 ## ---------------------------------------------------------------------------
 
