@@ -20,8 +20,10 @@ option_list <- list(
     help = "index for bmass [default %default]"),
     make_option(c("-n", "--normnumber"), type = "integer", default = "0",
     help = "index of norm to be analysed [default %default]"),
-    make_option(c("--includeall"), action = "store_true", default = FALSE,
-                help = "if true, include all six ensembles [default %default]")
+    make_option(c("--includeall"), action = "store_true", default = TRUE,
+                help = "include all six ensembles (default; kept so that existing calls with --includeall still work) [default %default]"),
+    make_option(c("--threespacings"), action = "store_false", dest = "includeall", default = TRUE,
+                help = "only cB211.07.64, cC211.06.80, cD211.054.96 (old three-spacing selection)")
 
 )
 parser <- OptionParser(usage = "%prog [options]", option_list = option_list)
@@ -54,7 +56,7 @@ if(!"ensemble" %in% names(combined)) stop("no column 'ensemble' in ", combfile)
 if(!setequal(ensembles, unique(combined$ensemble))) {
     stop(sprintf("ensembles in %s (%s) do not match the expected ones (%s); use --includeall for all six",
                  combfile, paste(sort(unique(combined$ensemble)), collapse=", "),
-                 paste(sort(ensembles), collapse=", ")))
+                 paste(sort(ensembles), collapse=", ")), "; use --threespacings for a table with only B64, C80, D96")
 }
 
 for(ensemble in ensembles) {

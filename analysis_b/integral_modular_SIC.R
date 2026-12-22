@@ -8,9 +8,11 @@ library("optparse")
 library("splines")
 
 ## integral over omega^2 per ensemble (second step of the SIC chain). Reads the output of sigma_modular_SCI.R,
-##   <folder>/<mode>_SCI_sigma_s<kernel>_m<bmass>_err_<error>.{RDS,csv}
-## and writes per integration rule <mode>_SIC_integral_s<kernel>_i<rule>_m<bmass>_err_<tag>.{RDS,csv}
-## (ispline, itrap, isimpson, iavg) for tag = -e, and the average also for -e plus int.
+##   <folder>/<ensemble>/tables_fourlatticespacings[/Lstar]/<mode>_SCI_sigma_s<kernel>_m<bmass>_err_<error>.{RDS,csv}
+## (folder = <base>/analyse/sigma_SCI) and writes per integration rule
+##   <plotfolder>/<ensemble>/tables_fourlatticespacings[/Lstar]/<mode>_SIC_integral_s<kernel>_i<rule>_m<bmass>_err_<tag>.{RDS,csv}
+## (ispline, itrap, isimpson, iavg) for tag = -e, and the average also for -e plus int; plotfolder is by default
+## analyse/integral_SIC next to --folder.
 ## The meson masses M_I, M_F (omega_max) of the ensemble are read from contlim_masses.R,
 ##   <massfolder>[/Lstar]/masses_single_err_<masserror>.csv (masserror: stat, or stat_FV if --error contains FV).
 
@@ -22,9 +24,9 @@ if (TRUE) {
     make_option(c("-k", "--kernel"), type = "character", default = "aic",
                 help = "result of the sigma -> 0 limit: sigmoid, erf, comb, aic [default %default]"),
     make_option(c("-f", "--folder"), type = "character", default = "-1",
-                help = "folder with the output of sigma_modular_SCI.R, <base>/<ensemble>/analyse/tables_fourlatticespacings with the long ensemble name [default %default]"),
+                help = "output folder of sigma_modular_SCI.R with one folder per ensemble (<base>/analyse/sigma_SCI) [default %default]"),
     make_option(c("-p", "--plotfolder"), type = "character", default = "-1",
-                help = "folder where plots and tables are stored; -1 uses --folder [default %default]"),
+                help = "folder with one folder per ensemble where plots and tables are stored; -1 uses integral_SIC next to --folder (<base>/analyse/integral_SIC) [default %default]"),
     make_option(c("-b", "--bmass"), type = "integer", default = "-1",
                 help = "index for bmass [default %default]"),
     make_option(c("-e", "--error"), type = "character", default = "stat",
@@ -34,7 +36,7 @@ if (TRUE) {
     make_option(c("--masserror"), type = "character", default = "-1",
                 help = "error tag of the meson masses; -1: stat, or stat_FV if --error contains FV [default %default]"),
     make_option(c("-l", "--ensemble"), type = "character", default = "-1",
-                help = "ensemble that is analysed, long name (e.g. cB211.07.64); must be a folder name in --folder [default %default]"),
+                help = "ensemble that is analysed, long name (e.g. cB211.07.64); its folder in --folder is read [default %default]"),
     make_option(c("--fse"), action = "store_true", default = FALSE,
                 help = "use the B result at L* (cB211.07.Lstar, finitevolume_modular.R) instead of B64; inputs and outputs of this chain are then in the subfolder Lstar [default %default]")
 
@@ -55,25 +57,22 @@ zmax <- ms$zmax
 stopifnot(opt$kernel %in% SIGMAMETHODS)
 stoken <- paste0("s", opt$kernel)
 
-## the ensemble is given by its long name, which must also name a folder in --folder (as written by sigma_modular_SCI.R)
+## the ensemble is given by its long name, which is also its folder name in --folder (as written by sigma_modular_SCI.R)
 if(!(opt$ensemble %in% hlt_ensembles(opt$fse))) {
   stop(sprintf("ensemble %s cannot be used %s --fse; allowed: %s", opt$ensemble, ifelse(opt$fse, "with", "without"),
                paste(hlt_ensembles(opt$fse), collapse=", ")))
 }
 if(opt$folder == "-1") stop("please set --folder")
-if(!(opt$ensemble %in% strsplit(opt$folder, "/")[[1]])) {
-  stop(sprintf("--folder %s does not contain a folder named after the ensemble %s", opt$folder, opt$ensemble))
-}
+if(opt$plotfolder=="-1") opt$plotfolder <- sibling_folder(opt$folder, "integral", "SIC")
 
-if(opt$plotfolder=="-1") opt$plotfolder <- opt$folder
-
-## with --fse the input results are read from and all results written to the subfolder Lstar
-opt$folder <- fse_folder(opt$folder, opt$fse)
-opt$plotfolder <- fse_folder(opt$plotfolder, opt$fse)
-dir.create(opt$plotfolder, showWarnings=FALSE, recursive=TRUE)
+## input <folder>/<ensemble>/tables_fourlatticespacings, output <plotfolder>/<ensemble>/tables_fourlatticespacings,
+## with --fse their subfolders Lstar (ensemble_folder in analysis_helpers.R)
+infolder <- ensemble_folder(opt$folder, opt$ensemble, opt$fse)
+outfolder <- ensemble_folder(opt$plotfolder, opt$ensemble, opt$fse)
+dir.create(outfolder, showWarnings=FALSE, recursive=TRUE)
 
 ## read in the output of sigma_modular_SCI.R
-inname <- function(ext) result_name(opt$folder, opt$mode, "SCI", "sigma", stoken, opt$bmass, errstring, ext)
+inname <- function(ext) result_name(infolder, opt$mode, "SCI", "sigma", stoken, opt$bmass, errstring, ext)
 res <- read_result(inname("csv"))
 ## the table of the chosen method must contain only rows of that method
 if(!all(res$kernel == opt$kernel)) stop("table ", inname("csv"), " contains rows of another sigma method")
@@ -94,7 +93,7 @@ resint <- data.frame(iz=c(), int=c(), dint=c(), dsys=c(), pull=c(), type=c())
 bsint <- array(NA, dim=c(5, zmax+2, nboot))
 
 # Name of an output file of this script: <mode>_SIC_integral_s<kernel>[_<itoken>]_m<bmass>_err_<tag>.<ext>.
-outname <- function(itoken, tag, ext) result_name(opt$plotfolder, opt$mode, "SIC", "integral", c(stoken, itoken), opt$bmass, tag, ext)
+outname <- function(itoken, tag, ext) result_name(outfolder, opt$mode, "SIC", "integral", c(stoken, itoken), opt$bmass, tag, ext)
 
 pdf(outname(NULL, errstring, "pdf"), title="")
 

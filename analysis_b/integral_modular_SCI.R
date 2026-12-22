@@ -10,7 +10,8 @@ library("splines")
 ## integral over omega^2 of the continuum spectra (last step of the SCI chain). Reads
 ##   <folder>/<mode>_SCI_contlim_s<kernel>_c<contlim>_m<bmass>_err_<error>.{RDS,csv}
 ## and writes per integration rule <mode>_SCI_integral_s<kernel>_c<contlim>_i<rule>_m<bmass>_err_<tag>.{RDS,csv}
-## (ispline, itrap, isimpson, iavg) for tag = -e, and the average also for -e plus int.
+## (ispline, itrap, isimpson, iavg) for tag = -e, and the average also for -e plus int, by default to
+## analyse/integral_SCI next to --folder (analyse/contlimit_SCI).
 ## The meson masses M_I, M_F (omega_max) are the continuum masses of contlim_masses.R with the same --contlim and --fse,
 ##   <massfolder>[/Lstar]/masses_contlim_c<contlim>_err_<masserror>.csv (masserror: stat_cont, or stat_FV_cont with FV).
 
@@ -24,7 +25,7 @@ if (TRUE) {
     make_option(c("-f", "--folder"), type = "character", default = "-1",
                 help = "folder with the output of contlim_modular_SCI.R [default %default]"),
     make_option(c("-p", "--plotfolder"), type = "character", default = "-1",
-                help = "folder where plots and tables are stored; -1 uses --folder [default %default]"),
+                help = "folder where plots and tables are stored; -1 uses integral_SCI next to --folder (<base>/analyse/integral_SCI) [default %default]"),
     make_option(c("-b", "--bmass"), type = "integer", default = "-1",
                 help = "index for bmass [default %default]"),
     make_option(c("-e", "--error"), type = "character", default = "stat",
@@ -33,7 +34,7 @@ if (TRUE) {
                 help = "output folder of contlim_masses.R (<base>/analyse/masses); the subfolder Lstar is added with --fse [default %default]"),
     make_option(c("--masserror"), type = "character", default = "-1",
                 help = "error tag of the meson masses; -1: stat_cont, or stat_FV_cont if --error contains FV [default %default]"),
-    make_option(c("-c", "--contlim"), type = "character", default = "lin3",
+    make_option(c("-c", "--contlim"), type = "character", default = "aic4",
                 help = "continuum limit to use: aic4 (AIC, 4 spacings), aic3 (AIC, 3 spacings), lin3 (linear, 3 coarsest spacings) [default %default]"),
     make_option(c("--fse"), action = "store_true", default = FALSE,
                 help = "use the B result at L* (cB211.07.Lstar, finitevolume_modular.R) instead of B64; inputs and outputs of this chain are then in the subfolder Lstar [default %default]")
@@ -56,7 +57,7 @@ stopifnot(opt$kernel %in% SIGMAMETHODS)
 choices <- c(paste0("s", opt$kernel), contlim_token(opt$contlim))
 
 if(opt$folder == "-1") stop("please set --folder")
-if(opt$plotfolder=="-1") opt$plotfolder <- opt$folder
+if(opt$plotfolder=="-1") opt$plotfolder <- sibling_folder(opt$folder, "integral", "SCI")
 
 ## with --fse the input results are read from and all results written to the subfolder Lstar
 opt$folder <- fse_folder(opt$folder, opt$fse)

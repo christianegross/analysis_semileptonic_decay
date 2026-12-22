@@ -23,7 +23,7 @@ if (TRUE) {
                 help = "kernel: sigmoid or erf [default %default]"),
     make_option(c("-f", "--folder"), type = "character", default = "-1",
                 help = "folder with results, containing <ensemble>/<momentum>/<subfolder> [default %default]"),
-    make_option(c("-s", "--subfolder"), type = "character", default = "-1",
+    make_option(c("-s", "--subfolder"), type = "character", default = "plots_backcomparison_3_sqrtsum",
                 help = "subfolder after ensemble/momentum with the chosen HLT results [default %default]"),
     make_option(c("-p", "--plotfolder"), type = "character", default = "-1",
                 help = "--plotfolder of finitevolume_modular.R: Delta_L is read from and the summary table written to it; -1 uses <folder>/analyse/finitevolume [default %default]"),
@@ -48,7 +48,7 @@ fvtag <- add_errcomp(opt$error, "FV")
 stopifnot(opt$kernel %in% c("sigmoid", "erf"))
 stopifnot(opt$correlation %in% c("full", "none"))
 if(opt$folder == "-1") stop("please set --folder")
-if(opt$subfolder == "-1") stop("please set --subfolder")
+
 if(opt$bmass < 0) stop("please set --bmass")
 
 ms <- mode_settings(opt$mode)

@@ -7,8 +7,9 @@ library("optparse")
 
 ## continuum limit of the sigma -> 0 results (second step of the SCI chain). Reads
 ##   <folder>/<ensemble>/<subfolder>/<mode>_SCI_sigma_s<kernel>_m<bmass>_err_<error>.{RDS,csv}
-## of every ensemble and writes the AIC average (caic3/caic4) and the linear fit through the three coarsest
-## spacings (clin3) as <mode>_SCI_contlim_s<kernel>_c<..>_m<bmass>_err_<tag>.{RDS,csv} for tag = -e and -e plus cont.
+## of every ensemble (folder = <base>/analyse/sigma_SCI) and writes the AIC average (caic3/caic4) and the linear fit
+## through the three coarsest spacings (clin3) as <mode>_SCI_contlim_s<kernel>_c<..>_m<bmass>_err_<tag>.{RDS,csv} for
+## tag = -e and -e plus cont, by default to analyse/contlimit_SCI next to --folder.
 
 if (TRUE) {
   # set option list
@@ -18,17 +19,17 @@ if (TRUE) {
     make_option(c("-k", "--kernel"), type = "character", default = "aic",
                 help = "result of the sigma -> 0 limit: sigmoid, erf, comb, aic [default %default]"),
     make_option(c("-f", "--folder"), type = "character", default = "-1",
-                help = "base folder with one folder per ensemble, named with the long ensemble name (e.g. cB211.07.64) [default %default]"),
+                help = "output folder of sigma_modular_SCI.R with one folder per ensemble, named with the long ensemble name (<base>/analyse/sigma_SCI) [default %default]"),
     make_option(c("-s", "--subfolder"), type = "character", default = "tables_fourlatticespacings",
                 help = "subfolder after <folder>/<ensemble> with the output of sigma_modular_SCI.R [default %default]"),
     make_option(c("-p", "--plotfolder"), type = "character", default = "-1",
-                help = "folder where plots and tables are stored; -1 uses --folder [default %default]"),
+                help = "folder where plots and tables are stored; -1 uses contlimit_SCI next to --folder (<base>/analyse/contlimit_SCI) [default %default]"),
     make_option(c("-b", "--bmass"), type = "integer", default = "-1",
                 help = "index for bmass [default %default]"),
     make_option(c("-e", "--error"), type = "character", default = "stat",
                 help = "error tag of the input: stat followed by any of HLT, FV, sig [default %default]"),
-    make_option(c("-n", "--nspacings"), type = "integer", default = 3,
-                help = "number of lattice spacings of the AIC average: 3 (cB211.07.64, cC211.06.80, cD211.054.96) or 4 (+ cE211.044.112) [default %default]"),
+    make_option(c("-n", "--nspacings"), type = "integer", default = 4,
+                help = "number of lattice spacings of the AIC average: 4 (cB211.07.64, cC211.06.80, cD211.054.96, cE211.044.112) or 3 (without cE211.044.112) [default %default]"),
     make_option(c("--fse"), action = "store_true", default = FALSE,
                 help = "use the B result at L* (cB211.07.Lstar, finitevolume_modular.R) instead of B64; inputs and outputs of this chain are then in the subfolder Lstar [default %default]")
 
@@ -53,7 +54,8 @@ zmax <- ms$zmax
 ## L* (cB211.07.Lstar) and all inputs and outputs are in the subfolder Lstar of the usual folders
 ensembles <- hlt_ensembles(opt$fse)[1:nspacings]
 if(opt$folder == "-1") stop("please set --folder")
-if(opt$plotfolder == "-1") opt$plotfolder <- opt$folder
+## results go to analyse/contlimit_SCI next to the sigma folder
+if(opt$plotfolder == "-1") opt$plotfolder <- sibling_folder(opt$folder, "contlimit", "SCI")
 opt$subfolder <- fse_folder(opt$subfolder, opt$fse)
 opt$plotfolder <- fse_folder(opt$plotfolder, opt$fse)
 dir.create(opt$plotfolder, showWarnings=FALSE, recursive=TRUE)
@@ -107,7 +109,8 @@ for(theta in thetas) {
     fitlin <- do_contlim_fit(linmodel, x=afm^2, y=y, boots=boots, nboot=nboot)
     aic <- contlim_aic_average(fits)
 
-    plot_contlim(x=afm^2, y=y, dy=dy, fits=fits, models=models, aic=aic, main=paste("Z", iz, "theta", theta), ylab=modefolder)
+    plot_contlim(x=afm^2, y=y, dy=dy, fits=fits, models=models, aic=aic, main=paste("Z", iz, "theta", theta), ylab=modefolder,
+                 fitlin=fitlin, linmodel=linmodel)
 
     out <- contlim_results(aic, fits, models, fitlin, linmodel, x=afm^2, y=y, nboot=nboot,
                            seedlabels=c(opt$mode, "SCI", opt$kernel, paste0("m", opt$bmass), paste0("th", theta), paste0("iz", iz)))

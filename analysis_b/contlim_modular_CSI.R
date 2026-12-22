@@ -8,7 +8,7 @@ library("optparse")
 ## continuum limit of the HLT results at fixed sigma (first step of the CSI chain). Reads the HLT results of one
 ## kernel and momentum with error tag -e and writes the AIC average (caic3/caic4) and the linear fit through the
 ## three coarsest spacings (clin3) as <mode>_CSI_contlim_k<kernel>_c<..>_m<bmass>_<momentum>_err_<tag>.{RDS,csv}
-## for tag = -e and -e plus cont.
+## for tag = -e and -e plus cont, by default to <folder>/analyse/contlimit_CSI.
 
 if (TRUE) {
   # set option list
@@ -21,16 +21,16 @@ if (TRUE) {
                 help = "HLT kernel: sigmoid or erf [default %default]"),
     make_option(c("-f", "--folder"), type = "character", default = "-1",
                 help = "folder with results [default %default]"),
-    make_option(c("-s", "--subfolder"), type = "character", default = "-1",
-                help = "subfolder after ensemble with results [default %default]"),
+    make_option(c("-s", "--subfolder"), type = "character", default = "plots_backcomparison_3_sqrtsum",
+                help = "subfolder after <ensemble>/<momentum> with the chosen HLT results [default %default]"),
     make_option(c("-p", "--plotfolder"), type = "character", default = "-1",
-                help = "folder where plots and tables are stored; -1 uses --folder [default %default]"),
+                help = "folder where plots and tables are stored; -1 uses <folder>/analyse/contlimit_CSI [default %default]"),
     make_option(c("-b", "--bmass"), type = "integer", default = "-1",
                 help = "index for bmass [default %default]"),
     make_option(c("-e", "--error"), type = "character", default = "stat",
                 help = "error tag of the HLT input: stat followed by any of HLT, FV [default %default]"),
-    make_option(c("-n", "--nspacings"), type = "integer", default = 3,
-                help = "number of lattice spacings of the AIC average: 3 (B64, C80, D96) or 4 (+ E112) [default %default]"),
+    make_option(c("-n", "--nspacings"), type = "integer", default = 4,
+                help = "number of lattice spacings of the AIC average: 4 (B64, C80, D96, E112) or 3 (without E112) [default %default]"),
     make_option(c("--fse"), action = "store_true", default = FALSE,
                 help = "use the B result at L* (cB211.07.Lstar, finitevolume_modular.R) instead of B64; inputs and outputs of this chain are then in the subfolder Lstar [default %default]")
 
@@ -56,7 +56,8 @@ afm <- afmall[1:nspacings]
 dafm <- dafmall[1:nspacings]
 chosenstem <- chosen_stem(opt$mode, opt$kernel)  ## chosen_<kernel>_BJnu
 if(opt$folder == "-1") stop("please set --folder")
-if(opt$plotfolder == "-1") opt$plotfolder <- opt$folder
+## results go to an analysis folder, not into the base folder with the ensemble folders
+if(opt$plotfolder == "-1") opt$plotfolder <- analyse_folder(opt$folder, "contlimit", "CSI")
 ## with --fse all results of this run go to the subfolder Lstar (same file names)
 opt$plotfolder <- fse_folder(opt$plotfolder, opt$fse)
 dir.create(opt$plotfolder, showWarnings=FALSE, recursive=TRUE)
@@ -108,7 +109,8 @@ for(iz in 0:zmax) {
     fitlin <- do_contlim_fit(linmodel, x=afm^2, y=y, boots=boots, nboot=nboot)
     aic <- contlim_aic_average(fits)
 
-    plot_contlim(x=afm^2, y=y, dy=dy, fits=fits, models=models, aic=aic, main=paste("Z", iz, "sigma", isigma), ylab=modefolder)
+    plot_contlim(x=afm^2, y=y, dy=dy, fits=fits, models=models, aic=aic, main=paste("Z", iz, "sigma", isigma), ylab=modefolder,
+                 fitlin=fitlin, linmodel=linmodel)
 
     out <- contlim_results(aic, fits, models, fitlin, linmodel, x=afm^2, y=y, nboot=nboot,
                            seedlabels=c(opt$mode, "CSI", opt$kernel, paste0("m", opt$bmass), opt$momentum, paste0("iz", iz), paste0("isigma", isigma)))

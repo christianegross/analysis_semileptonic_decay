@@ -10,7 +10,8 @@ library("splines")
 ## integral over omega^2 of the sigma -> 0 results (last step of the CSI chain). Reads
 ##   <folder>/<mode>_CSI_sigma_c<contlim>_s<kernel>_m<bmass>_err_<error>.{RDS,csv}
 ## and writes per integration rule <mode>_CSI_integral_c<contlim>_s<kernel>_i<rule>_m<bmass>_err_<tag>.{RDS,csv}
-## (ispline, itrap, isimpson, iavg; iavg-ext with -x) for tag = -e, and the average also for -e plus int.
+## (ispline, itrap, isimpson, iavg; iavg-ext with -x) for tag = -e, and the average also for -e plus int, by default to
+## analyse/integral_CSI next to --folder (analyse/sigma_CSI).
 ## The meson masses M_I, M_F (omega_max) are the continuum masses of contlim_masses.R with the same --contlim and --fse,
 ##   <massfolder>[/Lstar]/masses_contlim_c<contlim>_err_<masserror>.csv (masserror: stat_cont, or stat_FV_cont with FV).
 
@@ -24,7 +25,7 @@ if (TRUE) {
     make_option(c("-f", "--folder"), type = "character", default = "-1",
                 help = "folder with the output of sigma_modular_CSI.R [default %default]"),
     make_option(c("-p", "--plotfolder"), type = "character", default = "-1",
-                help = "folder where plots and tables are stored; -1 uses --folder [default %default]"),
+                help = "folder where plots and tables are stored; -1 uses integral_CSI next to --folder (<base>/analyse/integral_CSI) [default %default]"),
     make_option(c("-b", "--bmass"), type = "integer", default = "-1",
                 help = "index for bmass [default %default]"),
     make_option(c("-e", "--error"), type = "character", default = "stat",
@@ -34,8 +35,8 @@ if (TRUE) {
     make_option(c("--masserror"), type = "character", default = "-1",
                 help = "error tag of the meson masses; -1: stat_cont, or stat_FV_cont if --error contains FV [default %default]"),
     make_option(c("-x", "--sysindexlist"), type = "character", default = "-1",
-                help = "RDS with the pair of integration rules that sets the integration systematic, per Z (as written by a previous run); the average is then stored as iavg-ext [default %default]"),
-    make_option(c("-c", "--contlim"), type = "character", default = "lin3",
+                help = "integralsysindex RDS of a previous run without -x (pair of integration rules that sets the integration systematic, per Z, with the settings of that run); mode, mass, --contlim and --fse must agree; the average is then stored as iavg-ext [default %default]"),
+    make_option(c("-c", "--contlim"), type = "character", default = "aic4",
                 help = "continuum limit used upstream: aic4 (AIC, 4 spacings), aic3 (AIC, 3 spacings), lin3 (linear, 3 coarsest spacings) [default %default]"),
     make_option(c("--fse"), action = "store_true", default = FALSE,
                 help = "use the B result at L* (cB211.07.Lstar, finitevolume_modular.R) instead of B64; inputs and outputs of this chain are then in the subfolder Lstar [default %default]")
@@ -58,7 +59,7 @@ if(!(opt$kernel %in% c(SIGMAMETHODS, paste0(SIGMAMETHODS, "-ext")))) stop("--ker
 choices <- c(contlim_token(opt$contlim), paste0("s", opt$kernel))
 
 if(opt$folder == "-1") stop("please set --folder")
-if(opt$plotfolder=="-1") opt$plotfolder <- opt$folder
+if(opt$plotfolder=="-1") opt$plotfolder <- sibling_folder(opt$folder, "integral", "CSI")
 
 ## with --fse the input results are read from and all results written to the subfolder Lstar
 opt$folder <- fse_folder(opt$folder, opt$fse)
@@ -76,8 +77,27 @@ nboot <- dim(boot)[3]
 
 ## externally fixed choice of the rule pair for the integration systematic (one entry per Z and for the sum)
 externalsysindex <- opt$sysindexlist!="-1"
-sysindexlist <- if(externalsysindex) readRDS(opt$sysindexlist) else list()
+sysindexlist <- list()
 avgtoken <- if(externalsysindex) "iavg-ext" else "iavg"
+## the file holds the choice and the settings of the run that wrote it: mode, mass, continuum choice and --fse must agree
+## with this run and there must be one entry per Z and for the sum; another error tag or sigma method only gives a warning
+if(externalsysindex) {
+  ext <- readRDS(opt$sysindexlist)
+  if(!is.list(ext) || is.null(ext$sysindex)) {
+    stop("--sysindexlist ", opt$sysindexlist, " holds no settings (written before 21 Dec 2026?); rerun without -x to write a new one", call.=FALSE)
+  }
+  same <- c(mode=identical(ext$mode, opt$mode), mass=identical(as.integer(ext$bmass), as.integer(opt$bmass)),
+            contlim=identical(ext$contlim, opt$contlim), fse=identical(ext$fse, opt$fse))
+  if(!all(same)) {
+    stop(sprintf("--sysindexlist %s was written for mode %s, mass %s, contlim %s, fse %s; this run: mode %s, mass %d, contlim %s, fse %s (differs in: %s)",
+                 opt$sysindexlist, ext$mode, ext$bmass, ext$contlim, ext$fse, opt$mode, opt$bmass, opt$contlim, opt$fse,
+                 paste(names(same)[!same], collapse=", ")), call.=FALSE)
+  }
+  if(length(ext$sysindex) != zmax + 2) stop(sprintf("--sysindexlist has %d entries, mode %s needs %d (Z 0..%d and the sum)", length(ext$sysindex), opt$mode, zmax + 2, zmax), call.=FALSE)
+  if(!identical(ext$error, errstring)) warning(sprintf("--sysindexlist was written with error tag %s, this run uses %s", ext$error, errstring), call.=FALSE)
+  if(!identical(ext$kernel, sub("-ext$", "", opt$kernel))) warning(sprintf("--sysindexlist was written for sigma method %s, this run uses %s", ext$kernel, opt$kernel), call.=FALSE)
+  sysindexlist <- ext$sysindex
+}
 
 ## meson masses from contlim_masses.R: continuum limit of the same choice (--contlim) and B spacing (--fse) as this
 ## chain, error tag stat_cont, or stat_FV_cont if --error contains FV (--masserror overrides it)
@@ -150,4 +170,7 @@ dev.off()
 
 ## save results: one file per rule (ispline, itrap, isimpson, iavg[-ext]) under the input tag, the average also with int
 save_integrals(bsint, resint, outname, errstring, avgtoken=avgtoken)
-if(!externalsysindex) saveRDS(sysindexlist, outname(NULL, errstring, "RDS", step="integralsysindex"))
+## the choice of rule pairs with the settings of this run, checked when the file is given with -x
+if(!externalsysindex) saveRDS(list(sysindex=sysindexlist, mode=opt$mode, bmass=opt$bmass, contlim=opt$contlim, fse=opt$fse,
+                                   kernel=opt$kernel, error=errstring),
+                              outname(NULL, errstring, "RDS", step="integralsysindex"))

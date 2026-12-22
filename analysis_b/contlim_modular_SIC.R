@@ -7,8 +7,9 @@ library("optparse")
 
 ## continuum limit of the integrals (last step of the SIC chain). Reads
 ##   <folder>/<ensemble>/<subfolder>/<mode>_SIC_integral_s<kernel>_i<rule>_m<bmass>_err_<error>.{RDS,csv}
-## of every ensemble and writes the AIC average (caic3/caic4) and the linear fit through the three coarsest
-## spacings (clin3) as <mode>_SIC_contlim_s<kernel>_i<rule>_c<..>_m<bmass>_err_<tag>.{RDS,csv} for tag = -e and -e plus cont.
+## of every ensemble (folder = <base>/analyse/integral_SIC) and writes the AIC average (caic3/caic4) and the linear fit
+## through the three coarsest spacings (clin3) as <mode>_SIC_contlim_s<kernel>_i<rule>_c<..>_m<bmass>_err_<tag>.{RDS,csv}
+## for tag = -e and -e plus cont, by default to analyse/contlimit_SIC next to --folder.
 ## The integration systematic is selected with -e (tag with int, only for -i avg).
 
 if (TRUE) {
@@ -21,17 +22,17 @@ if (TRUE) {
     make_option(c("-i", "--integraltype"), type = "character", default = "avg",
                 help = "integration rule: spline, trap, simpson, avg (average of the three) [default %default]"),
     make_option(c("-f", "--folder"), type = "character", default = "-1",
-                help = "base folder with one folder per ensemble, named with the long ensemble name (e.g. cB211.07.64) [default %default]"),
+                help = "output folder of integral_modular_SIC.R with one folder per ensemble, named with the long ensemble name (<base>/analyse/integral_SIC) [default %default]"),
     make_option(c("-s", "--subfolder"), type = "character", default = "tables_fourlatticespacings",
                 help = "subfolder after <folder>/<ensemble> with the output of integral_modular_SIC.R [default %default]"),
     make_option(c("-p", "--plotfolder"), type = "character", default = "-1",
-                help = "folder where plots and tables are stored; -1 uses --folder [default %default]"),
+                help = "folder where plots and tables are stored; -1 uses contlimit_SIC next to --folder (<base>/analyse/contlimit_SIC) [default %default]"),
     make_option(c("-b", "--bmass"), type = "integer", default = "-1",
                 help = "index for bmass [default %default]"),
     make_option(c("-e", "--error"), type = "character", default = "stat",
                 help = "error tag of the input: stat followed by any of HLT, FV, sig, int (int only with -i avg) [default %default]"),
-    make_option(c("-n", "--nspacings"), type = "integer", default = 3,
-                help = "number of lattice spacings of the AIC average: 3 (cB211.07.64, cC211.06.80, cD211.054.96) or 4 (+ cE211.044.112) [default %default]"),
+    make_option(c("-n", "--nspacings"), type = "integer", default = 4,
+                help = "number of lattice spacings of the AIC average: 4 (cB211.07.64, cC211.06.80, cD211.054.96, cE211.044.112) or 3 (without cE211.044.112) [default %default]"),
     make_option(c("--fse"), action = "store_true", default = FALSE,
                 help = "use the B result at L* (cB211.07.Lstar, finitevolume_modular.R) instead of B64; inputs and outputs of this chain are then in the subfolder Lstar [default %default]")
 
@@ -62,7 +63,8 @@ aictoken <- paste0("caic", nspacings)  ## AIC average with nspacings spacings
 ## L* (cB211.07.Lstar) and all inputs and outputs are in the subfolder Lstar of the usual folders
 ensembles <- hlt_ensembles(opt$fse)[1:nspacings]
 if(opt$folder == "-1") stop("please set --folder")
-if(opt$plotfolder == "-1") opt$plotfolder <- opt$folder
+## results go to analyse/contlimit_SIC next to the integral folder
+if(opt$plotfolder == "-1") opt$plotfolder <- sibling_folder(opt$folder, "contlimit", "SIC")
 opt$subfolder <- fse_folder(opt$subfolder, opt$fse)
 opt$plotfolder <- fse_folder(opt$plotfolder, opt$fse)
 dir.create(opt$plotfolder, showWarnings=FALSE, recursive=TRUE)
@@ -103,7 +105,8 @@ for(iz in 0:(zmax+1)) {
   fitlin <- do_contlim_fit(linmodel, x=afm^2, y=y, boots=boots, nboot=nboot)
   aic <- contlim_aic_average(fits)
 
-  plot_contlim(x=afm^2, y=y, dy=dy, fits=fits, models=models, aic=aic, main=paste("Z", iz), ylab=modefolder)
+  plot_contlim(x=afm^2, y=y, dy=dy, fits=fits, models=models, aic=aic, main=paste("Z", iz), ylab=modefolder,
+               fitlin=fitlin, linmodel=linmodel)
 
   out <- contlim_results(aic, fits, models, fitlin, linmodel, x=afm^2, y=y, nboot=nboot,
                          seedlabels=c(opt$mode, "SIC", opt$kernel, paste0("m", opt$bmass), paste0("iz", iz)))

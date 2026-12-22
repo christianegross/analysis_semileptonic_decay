@@ -24,7 +24,7 @@ if (TRUE) {
                 help = "kernel: sigmoid or erf [default %default]"),
     make_option(c("-f", "--folder"), type = "character", default = "-1",
                 help = "folder with results, containing <ensemble>/<momentum>/<subfolder> [default %default]"),
-    make_option(c("-s", "--subfolder"), type = "character", default = "-1",
+    make_option(c("-s", "--subfolder"), type = "character", default = "plots_backcomparison_3_sqrtsum",
                 help = "subfolder after ensemble/momentum with the chosen HLT results [default %default]"),
     make_option(c("-p", "--plotfolder"), type = "character", default = "-1",
                 help = "folder where plots, tables and Delta_L are stored; -1 uses <folder>/analyse/finitevolume [default %default]"),
@@ -44,7 +44,7 @@ check_errtag(opt$error, c("stat", "HLT"))
 fvtag <- add_errcomp(opt$error, "FV")
 stopifnot(opt$kernel %in% c("sigmoid", "erf"))
 if(opt$folder == "-1") stop("please set --folder")
-if(opt$subfolder == "-1") stop("please set --subfolder")
+
 if(opt$bmass < 0) stop("please set --bmass")
 
 ms <- mode_settings(opt$mode)
@@ -61,11 +61,12 @@ ilargest <- which.max(Lfm)  ## B96, reference for Delta_L
 ## Reference volume L* = 5.5 fm, taken from arXiv:2504.06063, Sec. VIII.A: C80, D96 and E112 "have been
 ## generated at the same reference physical volume L* ~ 5.5 fm" (Fig. 11 interpolates to this value).
 ## With the spacings above, 80*a_C = 5.455, 96*a_D = 5.458 and 112*a_E = 5.479 fm.
-## change to physical volume of other ensembles, 5.5 rounded
-Lstar <- 5.46
+Lstar <- 5.5
 
 ## relative differences of sigma [GeV] between the volumes: above SIGMA_STOP the run stops,
-## above SIGMA_WARN a warning is given (the heavy masses a*M of the volumes differ slightly)
+## above SIGMA_WARN a warning is given (the heavy masses a*M of the volumes differ slightly);
+## SIGMA_STOP raised from 1e-3 to 1e-2 on 8 Dec 2026: the B volumes currently differ by about 5 permille
+## (open point O13, to be revisited with the new lattice spacings)
 SIGMA_STOP <- 1e-2
 SIGMA_WARN <- 1e-5
 

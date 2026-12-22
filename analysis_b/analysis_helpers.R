@@ -167,6 +167,29 @@ hlt_ensembles <- function(fse) {
 }
 
 ## ---------------------------------------------------------------------------
+## folder layout of the results: <base>/analyse/<type>_<chain>
+## ---------------------------------------------------------------------------
+## Every step of a chain writes to <base>/analyse/<type>_<chain>, type = sigma, contlimit or integral:
+##   CSI: contlimit_CSI -> sigma_CSI -> integral_CSI
+##   SCI: sigma_SCI -> contlimit_SCI -> integral_SCI
+##   SIC: sigma_SCI -> integral_SIC -> contlimit_SIC
+## The per-ensemble steps (sigma_SCI, integral_SIC) write to <ensemble>/ENSSUBFOLDER inside their folder; --fse adds the
+## subfolder Lstar (fse_folder). Steps that read the output of the previous step write by default to the folder
+## <type>_<chain> next to their input folder (sibling_folder); the first steps (contlim_modular_CSI.R, sigma_modular_SCI.R)
+## derive it from the base folder (analyse_folder). Not part of a chain: analyse/finitevolume, analyse/masses, analyse/pulls.
+ENSSUBFOLDER <- "tables_fourlatticespacings"
+
+# Returns <base>/analyse/<type>_<chain>, the default output folder of a step that reads the HLT results.
+analyse_folder <- function(base, type, chain) file.path(sub("/+$", "", base), "analyse", paste0(type, "_", chain))
+
+# Returns the folder <type>_<chain> next to the result folder infolder (e.g. analyse/sigma_CSI next to
+# analyse/contlimit_CSI), the default output folder of a step that reads the output of the previous step.
+sibling_folder <- function(infolder, type, chain) file.path(dirname(sub("/+$", "", infolder)), paste0(type, "_", chain))
+
+# Folder of the results of one ensemble in a per-ensemble result folder: <folder>/<ensemble>/ENSSUBFOLDER[/Lstar].
+ensemble_folder <- function(folder, ens, fse) fse_folder(file.path(folder, ens, ENSSUBFOLDER), fse)
+
+## ---------------------------------------------------------------------------
 ## reproducible random numbers for systematic errors
 ## ---------------------------------------------------------------------------
 
@@ -300,6 +323,106 @@ save_sigma <- function(boots, bootssys, res, namefn, tag) {
   }
 }
 
+# Wrapper around bootstrap.nlsfit for the sigma -> 0 fits: a failed fit (error in bootstrap.nlsfit) gives a warning and
+# a dummy with failed=TRUE, NA parameters and samples, chisqr NA and the fitted data (x, y, dy), so that the run goes on;
+# the dummy gets AIC weight 0 and NA results. label names the fit in the warning; all other arguments go to bootstrap.nlsfit.
+sigma_nlsfit <- function(label, ...) {
+  fit <- try(bootstrap.nlsfit(...), silent=TRUE)
+  if(!inherits(fit, "try-error")) {
+    fit$failed <- FALSE
+    return(fit)
+  }
+  warning(sprintf("sigma fit %s failed: %s", label, as.character(fit)), call.=FALSE)
+  args <- list(...)
+  npar <- length(args$par.guess)
+  nboot <- nrow(args$bsamples)
+  list(t0=rep(NA_real_, npar), se=rep(NA_real_, npar), t=array(NA_real_, dim=c(nboot, npar)), chisqr=NA_real_,
+       par.guess=args$par.guess, x=args$x, y=args$y, dy=apply(args$bsamples, 2, sd, na.rm=TRUE), failed=TRUE)
+}
+
+# AIC weights w ~ exp(-(chi2 + 2 Npar - Npoints)/2) of the sigma fits (list of fits, in the order sigmoid, erf, comb);
+# failed fits get weight 0, all weights are NA if every fit failed.
+sigma_aic_weights <- function(fits) {
+  ic <- unname(sapply(fits, function(f) if(isTRUE(f$failed)) Inf else f$chisqr + 2*length(f$par.guess) - length(f$x)))
+  if(!any(is.finite(ic))) return(rep(NA_real_, length(fits)))
+  w <- exp(-0.5*(ic - min(ic)))
+  w/sum(w)
+}
+
+# AIC average of the sigma fits with weights w: central value, bootstrap samples and their error, total error Dtot of
+# eq. (99) of arXiv:2504.06063 and dsys = sqrt(Dtot^2 - averagese^2) (see section 10 of bugs_and_fixes_analysis_chain.md).
+# Only fits with weight > 0 enter; if one of them failed (possible with external weights) or no weight is usable,
+# all results are NA.
+sigma_aic_average <- function(fits, w) {
+  nboot <- nrow(fits[[1]]$t)
+  use <- is.finite(w) & w > 0
+  if(!any(use) || any(sapply(fits[use], function(f) isTRUE(f$failed)))) {
+    return(list(average=NA_real_, boot=rep(NA_real_, nboot), se=NA_real_, dtot=NA_real_, dsys=NA_real_))
+  }
+  t0 <- sapply(fits[use], function(f) f$t0[1])
+  se <- sapply(fits[use], function(f) f$se[1])
+  wu <- w[use]
+  average <- sum(t0*wu)
+  averageboot <- apply(matrix(sapply(fits[use], function(f) f$t[, 1]), nrow=nboot), 1, function(x) sum(x*wu))
+  averagese <- sd(averageboot, na.rm=TRUE)
+  dtot <- sqrt(sum(se^2*wu) + sum((t0 - average)^2*wu))
+  list(average=average, boot=averageboot, se=averagese, dtot=dtot, dsys=sqrt(max(dtot^2 - averagese^2, 0)))
+}
+
+# Table rows (rho, drho, pull, dsys, kernel, weight), samples and dsys of the four results of the sigma -> 0 limit
+# (sigmoid, erf, comb, aic) from the three fits, their weights w and the AIC average aic. Pull against the smallest-sigma
+# point: sigmoid and erf against their own, comb and aic the larger of the pulls against the smallest-sigma point of either
+# kernel; dsys = |difference| erf(|pull|/sqrt(2)) (aic: from Dtot); NA for failed fits.
+sigma_results <- function(fitsigmoid, fiterf, fitcomb, w, aic) {
+  ysigmoidmin <- fitsigmoid$y[which.min(fitsigmoid$x)]
+  yerfmin <- fiterf$y[which.min(fiterf$x)]
+  ## index of the larger |pull|; NA if both pulls are NA (failed fit)
+  maxabs <- function(p) if(all(is.na(p))) NA_integer_ else which.max(abs(p))
+
+  pullsigmoid <- (fitsigmoid$t0[1]-ysigmoidmin)/fitsigmoid$se[1]
+  dsyssigmoid <- abs(fitsigmoid$t0[1]-ysigmoidmin)*erf(abs(pullsigmoid)/sqrt(2))
+  pullerf <- (fiterf$t0[1]-yerfmin)/fiterf$se[1]
+  dsyserf <- abs(fiterf$t0[1]-yerfmin)*erf(abs(pullerf)/sqrt(2))
+  pullcomb <- c((fitcomb$t0[1]-yerfmin)/fitcomb$se[1], (fitcomb$t0[1]-ysigmoidmin)/fitcomb$se[1])
+  icomb <- maxabs(pullcomb)
+  pullcomb <- pullcomb[icomb]
+  dsyscomb <- abs(fitcomb$t0[1]-c(yerfmin, ysigmoidmin)[icomb])*erf(abs(pullcomb)/sqrt(2))
+  pullaic <- c((aic$average-yerfmin)/aic$se, (aic$average-ysigmoidmin)/aic$se)
+  pullaic <- pullaic[maxabs(pullaic)]
+
+  rows <- data.frame(rho=c(fitsigmoid$t0[1], fiterf$t0[1], fitcomb$t0[1], aic$average),
+                     drho=c(fitsigmoid$se[1], fiterf$se[1], fitcomb$se[1], aic$se),
+                     pull=c(pullsigmoid, pullerf, pullcomb, pullaic), dsys=c(dsyssigmoid, dsyserf, dsyscomb, aic$dsys),
+                     kernel=SIGMAMETHODS, weight=c(w, 1))
+  list(rows=rows, samples=list(sigmoid=fitsigmoid$t[, 1], erf=fiterf$t[, 1], comb=fitcomb$t[, 1], aic=aic$boot),
+       dsys=c(sigmoid=dsyssigmoid, erf=dsyserf, comb=dsyscomb, aic=aic$dsys))
+}
+
+# Plot page of one sigma -> 0 limit: data with the combined fit (black), the single-kernel fits (red: sigmoid, blue: erf),
+# their sigma -> 0 values at negative sigma and the AIC result (dark green); failed fits are left out (data only).
+plot_sigma_fits <- function(fitsigmoid, fiterf, fitcomb, w, aic, main, ylab) {
+  if(!fitcomb$failed) {
+    plotcombined(fitresult=fitcomb, xlim=c(-0.003, max(fitcomb$x)),
+                 ylim=range(fitcomb$y-fitcomb$dy, fitcomb$y+fitcomb$dy)*c(0.9, 1.2),
+                 cols=c("black", "black"),
+                 xlab="sigma [GeV]", ylab=ylab, pchs=c(1, 1), polygon=F, main=main)
+  } else {
+    x <- c(fitsigmoid$x, fiterf$x); y <- c(fitsigmoid$y, fiterf$y); dy <- c(fitsigmoid$dy, fiterf$dy)
+    plotwitherror(x=x, y=y, dy=dy, xlim=c(-0.003, max(x)), ylim=range(y-dy, y+dy, na.rm=TRUE)*c(0.9, 1.2),
+                  xlab="sigma [GeV]", ylab=ylab, main=paste(main, "(combined fit failed)"))
+  }
+  if(!fitsigmoid$failed) plot(fitsigmoid, col.band="red", col="red", col.line="red", rep=T,
+                              plot.range=c(0, max(fitsigmoid$x)), opacity.band=0.0)
+  if(!fiterf$failed) plot(fiterf, col.band="blue", col="blue", col.line="blue", rep=T,
+                          plot.range=c(0, max(fiterf$x)), opacity.band=0.0)
+  if(!fitsigmoid$failed) plotwitherror(x=-0.001, y=fitsigmoid$t0[1], dy=fitsigmoid$se[1], col="red", pch=20, rep=T, cex=2)
+  if(!fiterf$failed) plotwitherror(x=-0.002, y=fiterf$t0[1], dy=fiterf$se[1], col="blue", pch=20, rep=T, cex=2)
+  if(!fitcomb$failed) plotwitherror(x=-0.003, y=fitcomb$t0[1], dy=fitcomb$se[1], col="black", pch=20, rep=T, cex=2)
+  if(is.finite(aic$average)) plotwitherror(x=0, y=aic$average, dy=aic$se, col="darkgreen", pch=2, lwd=3, rep=T)
+  legend(x="top", legend=paste(c("sigmoid", "erf", "comb", "res"), c(format(w, digits=2), "")),
+         col=c("red", "blue", "black", "darkgreen"), pch=c(1,1,1,2))
+}
+
 ## ---------------------------------------------------------------------------
 ## continuum limit
 ## ---------------------------------------------------------------------------
@@ -383,16 +506,26 @@ contlim_band <- function(fit, model, X) {
 }
 
 # Draws a histogram of the averaged bootstrap samples (left) and the data with all successful fits
-# (band opacity = AIC weight), the single extrapolations and the AIC result (right).
-plot_contlim <- function(x, y, dy, fits, models, aic, main, ylab="rho") {
+# (band opacity = AIC weight), the single extrapolations and the AIC result (right). With 4 spacings the separate linear
+# fit through the three coarsest spacings (fitlin with linmodel, the clin3 result) is drawn as a dashed line without band.
+# refline: optional reference value (e.g. a physical value), drawn as a dashed horizontal line labelled reflabel.
+plot_contlim <- function(x, y, dy, fits, models, aic, main, ylab="rho", fitlin=NULL, linmodel=NULL,
+                         refline=NULL, reflabel="physical value") {
   ok <- !sapply(fits, getElement, name="failed")
+  ## clin3 line (with 3 spacings it is the first model of the AIC average and drawn with it)
+  linline <- NULL
+  if(!is.null(fitlin) && !is.null(linmodel) && length(x) == 4 && !isTRUE(fitlin$failed)) {
+    X <- seq(0, max(x[linmodel$mask]), length.out=200)
+    linline <- list(X=X, curve=linmodel$fn(fitlin$t0[seq_along(linmodel$par.guess)], X))
+  }
   myhist <- hist(aic$boot, plot=FALSE, breaks=50)
   ## fit curves with bands, from a^2 = 0 to the coarsest spacing of each fit; the y range includes the bands
   bands <- lapply(which(ok), function(k) contlim_band(fits[[k]], models[[k]], seq(0, max(x[models[[k]]$mask]), length.out=200)))
   names(bands) <- which(ok)
   yrange <- range(myhist$breaks, y+dy, y-dy,
                   sapply(fits[ok], function(f) f$t0[1] + c(-1, 1)*f$se[1]),
-                  unlist(lapply(bands, function(b) c(b$curve - b$band, b$curve + b$band))), na.rm=TRUE)
+                  unlist(lapply(bands, function(b) c(b$curve - b$band, b$curve + b$band))),
+                  if(!is.null(linline)) linline$curve, refline, na.rm=TRUE)
   xrange <- c(-0.00015*(length(fits)+1), max(x)*1.05)
 
   layout(mat=matrix(c(1, 2, 2, 2), nrow=1, ncol=4), heights=1, widths=1)
@@ -415,10 +548,22 @@ plot_contlim <- function(x, y, dy, fits, models, aic, main, ylab="rho") {
     plotwitherror(x=x[models[[k]]$mask], y=y[models[[k]]$mask], dy=dy[models[[k]]$mask], col=models[[k]]$col, rep=TRUE)
     plotwitherror(x=-0.00015*k, y=fits[[k]]$t0[1], dy=fits[[k]]$se[1], col=models[[k]]$col, pch=21, rep=TRUE)
   }
+  if(!is.null(linline)) lines(linline$X, linline$curve, col="purple", lty=2, lwd=1.5)
+  if(!is.null(refline)) abline(h=refline, col="brown", lty=2)
   plotwitherror(x=0, y=aic$mean, dy=aic$sd, col="red", pch=21, rep=TRUE)
-  legend("top", legend=c(paste0(sapply(models, getElement, name="name"), ", w=", format(aic$weights, digits=2)), "AIC result"),
-         col=c(sapply(models, getElement, name="col"), "red"), pch=c(rep(1, length(models)), 21),
-         lty=c(rep(1, length(models)), NA), cex=0.8)
+  legtext <- c(paste0(sapply(models, getElement, name="name"), ", w=", format(aic$weights, digits=2)), "AIC result")
+  legcol <- c(sapply(models, getElement, name="col"), "red")
+  legpch <- c(rep(1, length(models)), 21)
+  leglty <- c(rep(1, length(models)), NA)
+  if(!is.null(linline)) {
+    legtext <- c(legtext, paste(linmodel$name, "(clin3, separate fit)"))
+    legcol <- c(legcol, "purple"); legpch <- c(legpch, NA); leglty <- c(leglty, 2)
+  }
+  if(!is.null(refline)) {
+    legtext <- c(legtext, sprintf("%s = %.5g", reflabel, refline))
+    legcol <- c(legcol, "brown"); legpch <- c(legpch, NA); leglty <- c(leglty, 2)
+  }
+  legend("top", legend=legtext, col=legcol, pch=legpch, lty=leglty, cex=0.8)
   axis(side=4)
   par(mai=mai)
   layout(1)

@@ -8,8 +8,9 @@ library("christianesfunctions")
 
 ## sigma -> 0 limit per ensemble (first step of the SCI and SIC chains). Reads the HLT results of both kernels
 ## with error tag -e and writes, per method (ssigmoid, serf, scomb, saic),
-##   <plotfolder>/tables_fourlatticespacings/<mode>_SCI_sigma_s<method>_m<bmass>_err_<tag>.{RDS,csv}
-## for tag = -e and tag = -e plus sig (with the systematic of the sigma limit).
+##   <plotfolder>/tables_fourlatticespacings[/Lstar]/<mode>_SCI_sigma_s<method>_m<bmass>_err_<tag>.{RDS,csv}
+## for tag = -e and tag = -e plus sig (with the systematic of the sigma limit). Default plotfolder:
+## <base>/analyse/sigma_SCI/<ensemble> (layout <base>/analyse/<type>_<chain>, analysis_helpers.R).
 
 if (TRUE) {
   # set option list
@@ -19,7 +20,7 @@ if (TRUE) {
     make_option(c("-f", "--folder"), type = "character", default = "-1",
                 help = "folder of the ensemble with the HLT results, <base>/<ensemble> with the long ensemble name (e.g. cB211.07.64) [default %default]"),
     make_option(c("-p", "--plotfolder"), type = "character", default = "-1",
-                help = "folder whose subfolder tables_fourlatticespacings receives plots and tables; -1 uses --folder, which contlim_modular_SCI.R reads by default [default %default]"),
+                help = "folder of this ensemble whose subfolder tables_fourlatticespacings receives plots and tables; -1 uses <base>/analyse/sigma_SCI/<ensemble> with <base> the folder above --folder [default %default]"),
     make_option(c("-l", "--ensemble"), type = "character", default = "-1",
                 help = "ensemble to look at, long name (e.g. cB211.07.64); must be the last part of --folder [default %default]"),
     make_option(c("-b", "--bmass"), type = "integer", default = "-1",
@@ -55,15 +56,16 @@ if(!(opt$ensemble %in% hlt_ensembles(opt$fse))) {
 afm <- afmtable[[opt$ensemble]]
 
 ## folders carry the long ensemble name everywhere: the folder of the ensemble must end in it, so that
-## contlim_modular_SCI.R finds the results under <base>/<ensemble>/tables_fourlatticespacings
+## contlim_modular_SCI.R finds the results under <base>/analyse/sigma_SCI/<ensemble>/tables_fourlatticespacings
 if(opt$folder == "-1") stop("please set --folder")
 if(basename(sub("/+$", "", opt$folder)) != opt$ensemble) {
   stop(sprintf("--folder %s does not end in the ensemble name %s", opt$folder, opt$ensemble))
 }
 
-if(opt$plotfolder=="-1") opt$plotfolder <- opt$folder
+## plots and tables go to <base>/analyse/sigma_SCI/<ensemble>, not into the folder with the HLT results
+if(opt$plotfolder=="-1") opt$plotfolder <- file.path(analyse_folder(dirname(sub("/+$", "", opt$folder)), "sigma", "SCI"), opt$ensemble)
 ## all output goes to tables_fourlatticespacings, which contlim_modular_SCI.R reads by default
-outfolder <- fse_folder(file.path(opt$plotfolder, "tables_fourlatticespacings"), opt$fse)  ## with --fse: subfolder Lstar
+outfolder <- fse_folder(file.path(opt$plotfolder, ENSSUBFOLDER), opt$fse)  ## with --fse: subfolder Lstar
 dir.create(file.path(outfolder, "fits"), showWarnings=FALSE, recursive=TRUE)
 
 # Name of an output file of this script: <mode>_SCI_<step>_<choices>_m<bmass>[_<extra>]_err_<tag>.<ext>.
@@ -116,80 +118,35 @@ for(theta in thetas) {
     check_boot_mean(tablesigmoid$rho[tablesigmoid$iz==iz], bssigmoid, sprintf("%s sigmoid, theta %s, iz %d", opt$ensemble, theta, iz))
     check_boot_mean(tableerf$rho[tableerf$iz==iz], bserf, sprintf("%s erf, theta %s, iz %d", opt$ensemble, theta, iz))
 
-    fitsigmoid <- bootstrap.nlsfit(fn=fitfn, par.guess=c(1, 1, 1), y=tablesigmoid$rho[tablesigmoid$iz==iz], x=xsigmoid, bsamples=bssigmoid, success.infos = 1:4, na.rm=T)
-    fiterf <- bootstrap.nlsfit(fn=fitfn, par.guess=c(1, 1, 1), y=tableerf$rho[tableerf$iz==iz], x=xerf, bsamples=bserf, success.infos = 1:4, na.rm=T)
+    ## fits through sigma_nlsfit (analysis_helpers.R): a failed fit gives a warning and NA results instead of stopping
+    fitlabel <- function(k) sprintf("%s %s theta %s iz %d m%d", opt$ensemble, k, theta, iz, opt$bmass)
+    fitsigmoid <- sigma_nlsfit(fitlabel("sigmoid"), fn=fitfn, par.guess=c(1, 1, 1), y=tablesigmoid$rho[tablesigmoid$iz==iz], x=xsigmoid, bsamples=bssigmoid, success.infos = 1:4, na.rm=T)
+    fiterf <- sigma_nlsfit(fitlabel("erf"), fn=fitfn, par.guess=c(1, 1, 1), y=tableerf$rho[tableerf$iz==iz], x=xerf, bsamples=bserf, success.infos = 1:4, na.rm=T)
 
     maskfn <- c(rep(T, length(xsigmoid)), rep(F, length(xerf)))
     bscomb <- cbind(bssigmoid, bserf)
 
-    fitcomb <- bootstrap.nlsfit(fn=fitfncomb, x=c(xsigmoid, xerf),
-                                y=c(tablesigmoid$rho[tablesigmoid$iz==iz], tableerf$rho[tableerf$iz==iz]), bsamples=bscomb,
-                                par.guess=c(1, 1, 1,1, 1),
-                                maskfn=maskfn, na.rm=T)
+    fitcomb <- sigma_nlsfit(fitlabel("comb"), fn=fitfncomb, x=c(xsigmoid, xerf),
+                            y=c(tablesigmoid$rho[tablesigmoid$iz==iz], tableerf$rho[tableerf$iz==iz]), bsamples=bscomb,
+                            par.guess=c(1, 1, 1,1, 1),
+                            maskfn=maskfn, na.rm=T)
 
+    ## AIC weights (failed fits: 0), AIC average, plot, and pulls/systematics of all four results (analysis_helpers.R)
+    weights <- sigma_aic_weights(list(fitsigmoid, fiterf, fitcomb))
+    aic <- sigma_aic_average(list(fitsigmoid, fiterf, fitcomb), weights)
+    plot_sigma_fits(fitsigmoid, fiterf, fitcomb, weights, aic, ylab=modefolder,
+                    main=paste(opt$ensemble, "mass", opt$bmass, "theta", as.character(theta), "iz", iz))
+    sr <- sigma_results(fitsigmoid, fiterf, fitcomb, weights, aic)
+    res <- rbind(res, data.frame(mass=opt$bmass, iz=iz, theta=theta, sr$rows))
 
-    listfits <- list(fitsigmoid, fiterf, fitcomb)
-    ic <- sapply(listfits, function(x) x$chisqr + 2*length(x$par.guess) - length(x$x))
-    weights <- exp(-0.5*(ic - min(ic)))
-    weights <- weights/sum(weights)
-
-    average <- sum(sapply(listfits, function(x) x$t0[1])*weights)
-    averageboot <- apply(sapply(listfits, function(x) x$t[, 1]), 1, function(x) sum(x*weights))
-    averagese <- sd(averageboot, na.rm=TRUE)
-
-    plotcombined(fitresult=fitcomb, xlim=c(-0.003, max(fitcomb$x)),
-                 ylim=range(fitcomb$y-fitcomb$dy, fitcomb$y+fitcomb$dy)*c(0.9, 1.2),
-                 cols=c("black", "black"),
-                 xlab="sigma [GeV]", ylab=modefolder, pchs=c(1, 1), polygon=F,
-                 main=paste(opt$ensemble, "mass", opt$bmass, "theta", as.character(theta), "iz", iz))
-    plot(fitsigmoid, col.band="red", col="red", col.line="red", rep=T,
-         plot.range=c(0, max(fitsigmoid$x)), opacity.band=0.0)
-    plot(fiterf, col.band="blue", col="blue", col.line="blue", rep=T,
-         plot.range=c(0, max(fiterf$x)), opacity.band=0.0)
-    plotwitherror(x=-0.001, y=fitsigmoid$t0[1], dy=fitsigmoid$se[1], col="red", pch=20, rep=T, cex=2)
-    plotwitherror(x=-0.002, y=fiterf$t0[1], dy=fiterf$se[1], col="blue", pch=20, rep=T, cex=2)
-    plotwitherror(x=-0.003, y=fitcomb$t0[1], dy=fitcomb$se[1], col="black", pch=20, rep=T, cex=2)
-    plotwitherror(x=0, y=average, dy=averagese, col="darkgreen", pch=2, lwd=3, rep=T)
-    legend(x="top", legend=paste(c("sigmoid", "erf", "comb", "res"), c(format(weights, digits=2), "")),
-           col=c("red", "blue", "black", "darkgreen"), pch=c(1,1,1,2))
-
-    ## set pull factors and determine systematic errors
-    ## if only one fit, use pull factor to estimatesys error
-    ## if multiple values, determine sys error by calculating total error first and assuming errors add in quadrature
-    ysigmoidmin <- fitsigmoid$y[which.min(fitsigmoid$x)]
-    yerfmin <- fiterf$y[which.min(fiterf$x)]
-
-    pullsigmoid <- (fitsigmoid$t0[1]-ysigmoidmin)/fitsigmoid$se[1]
-    dsyssigmoid <- abs(fitsigmoid$t0[1]-ysigmoidmin)*erf(abs(pullsigmoid)/sqrt(2))
-    res <- rbind(res, data.frame(mass=opt$bmass, iz=iz, theta=theta, rho=fitsigmoid$t0[1], drho=fitsigmoid$se[1], pull=pullsigmoid, dsys=dsyssigmoid, kernel="sigmoid", weight=weights[1]))
-
-    pullerf <- (fiterf$t0[1]-yerfmin)/fiterf$se[1]
-    dsyserf <- abs(fiterf$t0[1]-yerfmin)*erf(abs(pullerf)/sqrt(2))
-    res <- rbind(res, data.frame(mass=opt$bmass, iz=iz, theta=theta, rho=fiterf$t0[1], drho=fiterf$se[1], pull=pullerf, dsys=dsyserf, kernel="erf", weight=weights[2]))
-
-    ## combined fit: pull of its constant w.r.t. the smallest-sigma point of either kernel, the larger one counts
-    pullcomb <- c((fitcomb$t0[1]-yerfmin)/fitcomb$se[1], (fitcomb$t0[1]-ysigmoidmin)/fitcomb$se[1])
-    maxindex <- which.max(abs(pullcomb))
-    pullcomb <- pullcomb[maxindex]
-    dsyscomb <- abs(fitcomb$t0[1]-c(yerfmin, ysigmoidmin)[maxindex])*erf(abs(pullcomb)/sqrt(2))
-    res <- rbind(res, data.frame(mass=opt$bmass, iz=iz, theta=theta, rho=fitcomb$t0[1], drho=fitcomb$se[1], pull=pullcomb, dsys=dsyscomb, kernel="comb", weight=weights[3]))
-
-    ## for AIC, pull factor can come from sigmoid and erf
-    pullaic <- c((average-yerfmin)/averagese, (average-ysigmoidmin)/averagese)
-    pullaic <- pullaic[which.max(abs(pullaic))]
-    dtotaic <- sqrt(sum(sapply(listfits, function(x) x$se[1]^2)*weights) + sum(sapply(listfits, function(x) (x$t0[1]-average)^2)*weights))
-    dsysaic <- sqrt(max(dtotaic^2-averagese^2, 0))
-    res <- rbind(res, data.frame(mass=opt$bmass, iz=iz, theta=theta, rho=average, drho=averagese, pull=pullaic, dsys=dsysaic, kernel="aic", weight=1))
-
-    ## samples per method without and with the sigma systematic (seed labels as before the renaming)
+    ## samples per method without and with the sigma systematic (seed labels as before the renaming); no noise for NA dsys
     itheta <- which(theta==thetas)
-    samples <- list(sigmoid=fitsigmoid$t[, 1], erf=fiterf$t[, 1], comb=fitcomb$t[, 1], aic=averageboot)
-    dsys <- c(sigmoid=dsyssigmoid, erf=dsyserf, comb=dsyscomb, aic=dsysaic)
     for(m in SIGMAMETHODS) {
-      boots[[m]][iz+1, itheta, ] <- samples[[m]]
-      bootssys[[m]][iz+1, itheta, ] <- samples[[m]] + sysnoise(nboot, dsys[[m]], c(opt$mode, "SCI", opt$ensemble, paste0("m", opt$bmass), paste0("th", theta), paste0("iz", iz), m))
+      boots[[m]][iz+1, itheta, ] <- sr$samples[[m]]
+      noise <- if(is.finite(sr$dsys[[m]])) sysnoise(nboot, sr$dsys[[m]], c(opt$mode, "SCI", opt$ensemble, paste0("m", opt$bmass), paste0("th", theta), paste0("iz", iz), m)) else NA_real_
+      bootssys[[m]][iz+1, itheta, ] <- sr$samples[[m]] + noise
     }
-    saveRDS(list(fitsigmoid=fitsigmoid, fiterf=fiterf, fitcomb=fitcomb, average=average, averagese=averagese, weights=weights, dsysaic=dsysaic),
+    saveRDS(list(fitsigmoid=fitsigmoid, fiterf=fiterf, fitcomb=fitcomb, average=aic$average, averagese=aic$se, weights=weights, dsysaic=aic$dsys),
             outname("sigmafits", NULL, errstring, "RDS", folder=file.path(outfolder, "fits"), extra=c(paste0("th", theta), paste0("iz", iz))))
 
   }
