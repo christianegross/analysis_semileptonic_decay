@@ -122,16 +122,18 @@ for(theta in thetas) {
     xsigmoid <- tablesigmoid$sigma[tablesigmoid$iz==iz]
     xerf <- tableerf$sigma[tableerf$iz==iz]/2.5
 
-    ## fits through sigma_nlsfit (analysis_helpers.R): a failed fit gives a warning and NA results instead of stopping
+    ## fits through sigma_nlsfit (analysis_helpers.R): a failed fit gives a warning and NA results instead of stopping.
+    ## y is passed without the iz<iz>sigma<isigma> names (unname): sigma_results() builds its dsys vector with
+    ## c(sigmoid=..., ...) from y, and a named y turns the names into sigmoid.iz0sigma0, ... ("subscript out of bounds")
     fitlabel <- function(k) sprintf("%s theta %s iz %d m%d %s", k, theta, iz, opt$bmass, opt$contlim)
-    fitsigmoid <- sigma_nlsfit(fitlabel("sigmoid"), fn=fitfn, par.guess=c(1, 1, 1), y=meansigmoid[namessigmoid], x=xsigmoid, bsamples=bootsigmoid[, namessigmoid], success.infos = 1:4, na.rm=T)
-    fiterf <- sigma_nlsfit(fitlabel("erf"), fn=fitfn, par.guess=c(1, 1, 1), y=meanerf[nameserf], x=xerf, bsamples=booterf[, nameserf], success.infos = 1:4, na.rm=T)
+    fitsigmoid <- sigma_nlsfit(fitlabel("sigmoid"), fn=fitfn, par.guess=c(1, 1, 1), y=unname(meansigmoid[namessigmoid]), x=xsigmoid, bsamples=bootsigmoid[, namessigmoid], success.infos = 1:4, na.rm=T)
+    fiterf <- sigma_nlsfit(fitlabel("erf"), fn=fitfn, par.guess=c(1, 1, 1), y=unname(meanerf[nameserf]), x=xerf, bsamples=booterf[, nameserf], success.infos = 1:4, na.rm=T)
 
     maskfn <- c(rep(T, length(namessigmoid)), rep(F, length(nameserf)))
     bscomb <- cbind(bootsigmoid[, namessigmoid], booterf[, nameserf])
 
     fitcomb <- sigma_nlsfit(fitlabel("comb"), fn=fitfncomb, x=c(xsigmoid, xerf),
-                            y=c(meansigmoid[namessigmoid], meanerf[nameserf]), bsamples=bscomb,
+                            y=unname(c(meansigmoid[namessigmoid], meanerf[nameserf])), bsamples=bscomb,
                             par.guess=c(1, 1, 1,1, 1),
                             maskfn=maskfn, na.rm=T)
 
