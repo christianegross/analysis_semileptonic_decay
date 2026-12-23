@@ -351,15 +351,18 @@ for(iz in 0:zmax) {
         if(resultsselected){
           rfactindexsolve <- rselection$statrfact[rselection$iz==iz & rselection$ieps==iepsilon] - opt$lowr + 1
           abline(v=(res$AA0_ref)[res$resflag==1 & res$rfact==rfacts[rfactindexsolve]], lwd=10, lty=3, col="darkgreen")
+          ## thinner and longer line samples than in the plot: with lwd 5 the dotted/dash-dotted pattern only shows its first
+          ## dash in the short legend segment, which then sits left of the eigenspace circle drawn at the segment centre
           legend(x="topleft", legend=c("selected", "suggested", "eigenspace"), col=c("darkgreen", "red", "blue"),
-                 lty=c(3, 4, NA), lwd=c(5, 5, 2), pch=c(NA, NA, 1))
+                 lty=c(3, 4, NA), lwd=c(2.5, 2.5, 2), pch=c(NA, NA, 1), pt.cex=c(1, 1, 1.6), seg.len=3.5)
           if(suggestion$foundsuggestion) {
             numrfacttaken <- numrfacttaken + as.integer(rselection$statrfact[rselection$iz==iz & rselection$ieps==iepsilon] == suggestedrfact[length(suggestedrfact)])
             numrfactsuggested <- numrfactsuggested + 1
             
           }
         } else {
-          legend(x="topleft", legend=c("suggested", "eigenspace"), col=c("red", "blue"), lty=c(4, NA), lwd=c(5, 2), pch=c(NA, 1))
+          legend(x="topleft", legend=c("suggested", "eigenspace"), col=c("red", "blue"), lty=c(4, NA), lwd=c(2.5, 2),
+                 pch=c(NA, 1), pt.cex=c(1, 1.6), seg.len=3.5)
         }
       }
     }

@@ -35,7 +35,9 @@ chosen_stem <- function(mode, kernel) {
 ##   this order, so that the same tag means the same error budget in the SCI, SIC and CSI chains.
 ## choices: one token per analysis step in chain order: k<kernel> (HLT kernel), s<method> (sigma -> 0 result:
 ##   ssigmoid, serf, scomb, saic), c<extrapolation> (caic4, caic3, clin3), i<rule> (ispline, itrap, isimpson, iavg);
-##   "-ext" is attached when externally given weights or rule choices were used (e.g. saic-ext).
+##   "-ext" is attached when externally given weights or rule choices were used (e.g. saic-ext); "-fvpost" (FVPOST) is
+##   attached to the continuum token when the finite-volume systematic was added after the continuum limit
+##   (addFV_contlim_CSI.R, e.g. caic4-fvpost).
 ## Every step reads exactly the file of its -e tag and writes its results twice: under the input tag and under
 ## the input tag plus its own systematic (mean-value tables are identical in both).
 ## The HLT files keep their layout <stem>_m<m>_<th>_ik0_boots_err_<errtag>.RDS and <stem>_m<m>_<th>_ik0_<errtag>.csv.
@@ -95,10 +97,17 @@ SIGMAMETHODS <- c("sigmoid", "erf", "comb", "aic")
 INTTOKENS <- c("ispline", "itrap", "isimpson", "iavg")
 INTTYPES <- c("spline", "trapezoidal", "simpson", "average")
 
+## suffix of the continuum choice for results whose finite-volume systematic Delta_L was added after the continuum
+## limit (addFV_contlim_CSI.R) instead of to the single ensembles before it, e.g. aic4-fvpost (token caic4-fvpost)
+FVPOST <- "-fvpost"
+
 # Returns the file-name token of a continuum-limit choice (aic4/aic3: AIC average with 4/3 spacings,
-# lin3: linear fit through the 3 coarsest spacings); stops for any other choice.
+# lin3: linear fit through the 3 coarsest spacings), each optionally followed by FVPOST for the results of
+# addFV_contlim_CSI.R; stops for any other choice.
 contlim_token <- function(choice) {
-  if(!(choice %in% c("aic4", "aic3", "lin3"))) stop("--contlim must be one of aic4, aic3, lin3", call.=FALSE)
+  if(!grepl(sprintf("^(aic4|aic3|lin3)(%s)?$", FVPOST), choice)) {
+    stop("--contlim must be one of aic4, aic3, lin3, optionally followed by ", FVPOST, call.=FALSE)
+  }
   paste0("c", choice)
 }
 
@@ -641,9 +650,10 @@ mass_errtag <- function(error, cont=TRUE) {
 }
 
 # Name of a continuum-mass result of contlim_masses.R: <folder>/masses_contlim_<ctoken>_err_<tag>.<ext>
-# (folder = its output folder, or the subfolder Lstar for the results with B at L*).
+# (folder = its output folder, or the subfolder Lstar for the results with B at L*). A token with FVPOST (decay rates
+# with Delta_L added after the continuum limit) uses the masses of the plain token: the masses do not depend on it.
 mass_contlim_name <- function(folder, ctoken, tag, ext) {
-  file.path(folder, sprintf("masses_contlim_%s_err_%s.%s", ctoken, tag, ext))
+  file.path(folder, sprintf("masses_contlim_%s_err_%s.%s", sub(paste0(FVPOST, "$"), "", ctoken), tag, ext))
 }
 
 # Name of a table of masses per ensemble of contlim_masses.R: <folder>/masses_single_err_<tag>.<ext>.

@@ -15,7 +15,7 @@ option_list <- list(
     make_option(c("-f", "--folder"), type = "character", default = "-1",
     help = "base folder where split results are written [default %default]"),
     make_option(c("-p", "--plotfolder"), type = "character", default = "-1",
-    help = "folder where combined results are stored [default %default]"),
+    help = "folder where combined results (_comb.csv) are stored; -1 uses <folder>/continuum/<momentum> [default %default]"),
     make_option(c("-b", "--bmass"), type = "integer", default = "-1",
     help = "index for bmass [default %default]"),
     make_option(c("-n", "--normnumber"), type = "integer", default = "0",
@@ -35,7 +35,7 @@ if(opt$folder=="-1") {
     opt$folder <- sprintf("~/Documents/heavymesons/data/%s/%s", opt$channel, opt$momentum)
 }
 if(opt$plotfolder=="-1") {
-    opt$plotfolder <- opt$folder
+    opt$plotfolder <- file.path(opt$folder, "continuum", opt$momentum)
 }
 
 bmassaddon <- ifelse(opt$bmass==-1, "", sprintf("_bmass_%d", opt$bmass))
