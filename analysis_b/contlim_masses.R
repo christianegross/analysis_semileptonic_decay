@@ -428,6 +428,7 @@ for(s in names(sets)) {
 }
 ## the results asked for (first section of the pdf); all others follow in the appendix
 HEADLINE <- c("clin3, B = B64, stat", "caic4, B = L*, stat", "caic4, B = L*, stat_FV")
+HEADLINE <- c("caic4, B = L*, stat_FV")
 stopifnot(all(HEADLINE %in% names(VARIANTS)))
 APPENDIX <- setdiff(names(VARIANTS), HEADLINE)
 
